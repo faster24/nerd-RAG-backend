@@ -88,6 +88,19 @@ async def list_session_messages(
     return ChatMessageListResponse(messages=messages, next_cursor=next_cursor, total=total)
 
 
+@router.delete(
+    "/sessions/{session_id}",
+    summary="Delete a chat session",
+    description="Delete a session and all of its messages.",
+)
+async def delete_session(session_id: str, user_data: dict = Depends(verify_token)):
+    try:
+        await chat_service.delete_session(session_id, user_data["uid"])
+    except ChatSessionNotFound:
+        raise _session_not_found()
+    return {"message": "Chat session deleted"}
+
+
 @router.post(
     "/sessions/{session_id}/messages",
     response_model=ChatMessageResponse,

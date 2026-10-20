@@ -1,0 +1,141 @@
+import logging
+import re
+import uuid
+from datetime import datetime, timezone
+from typing import List, Optional
+
+from fastapi import status
+from pymongo import ASCENDING, DESCENDING
+from pymongo.collection import Collection
+
+from apps.chat.llm import LLMError, llm_client
+from apps.retrieval.service import retrieval_service
+from core.mongo import get_database
+
+logger = logging.getLogger(__name__)
+
+DEFAULT_CARD_COUNT = 8
+MAX_CARD_COUNT = 12
+
+MODE_HINTS = {
+    "adaptive": "Mix recall, understanding and application cards, from easier to harder.",
+    "quick": "Short, punchy recall cards with one-line answers.",
+    "deep": "Conceptual 'why' and 'how' cards that test understanding, with fuller answers.",
+    "exam": "Exam-style cards focused on definitions, key facts and common mistakes.",
+}
+
+FLASHCARD_SYSTEM_PROMPT = """You are StudyBuddy, an expert tutor who writes high-quality study flashcards.
+
+Write {count} flashcards. Ground them in the numbered sources below when they are relevant; if the sources are missing or unrelated, use accurate general subject knowledge instead.
+
+Rules:
+- One idea per card. The question must be answerable on its own.
+- Answers are concise; the explanation adds the reasoning or an example (1-3 sentences).
+- concept_tags: 1-3 short lowercase concept names.
+- sources: labels of the sources you used, e.g. ["S1", "S3"]; use [] when a card is from general knowledge.
+- Never invent facts. Markdown and LaTeX ($...$) are allowed in answers and explanations.
+
+Style: {mode_hint}
+
+Respond with ONLY a JSON object, no prose:
+{{"cards": [{{"question": "...", "answer": "...", "explanation": "...", "concept_tags": ["..."], "sources": ["S1"]}}]}}
+
+Sources:
+{sources}"""
+
+
+def _as_utc(value: datetime) -> datetime:
+    # pymongo returns naive datetimes that are already in UTC
+    return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value
+
+
+def _slugify(value: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", value.lower()).strip("-")
+
+
+def _clean_text(value) -> Optional[str]:
+    return value.strip() if isinstance(value, str) and value.strip() else None
+
+
+def _card_out(card: dict) -> dict:
+    card = {k: v for k, v in card.items() if k != "_id"}
+    card["created_at"] = _as_utc(card["created_at"])
+    return card
+
+
+class FlashcardService:
+    @property
+    def cards(self) -> Collection:
+        return get_database()["flashcards"]
+
+    def ensure_indexes(self):
+        self.cards.create_index([("card_id", ASCENDING)], unique=True)
+        self.cards.create_index([("user_id", ASCENDING), ("created_at", DESCENDING)])
+
+    def build_messages(self, genre: str, topic: Optional[str], goal: Optional[str], mode: Optional[str], sources: str) -> List[dict]:
+        mode_key = (mode or "adaptive").strip().lower()
+        system = FLASHCARD_SYSTEM_PROMPT.format(
+            count=DEFAULT_CARD_COUNT,
+            mode_hint=MODE_HINTS.get(mode_key, f"Follow this study mode: {mode}."),
+            sources=sources,
+        )
+        request = [f"Subject/genre: {genre}"]
+        if topic:
+            request.append(f"Topic: {topic}")
+        if goal:
+            request.append(f"Learning goal: {goal}")
+        return [
+            {"role": "system", "content": system},
+            {"role": "user", "content": "\n".join(request)},
+        ]
+
+    async def generate(
+        self,
+        user_id: str,
+        genre: str,
+        topic: Optional[str] = None,
+        goal: Optional[str] = None,
+        mode: Optional[str] = None,
+    ) -> List[dict]:
+        query = " ".join(part for part in (genre, topic, goal) if part)
+        bundle = await retrieval_service.gather_sources(user_id, query)
+        result = await llm_client.complete_json(self.build_messages(genre, topic, goal, mode, bundle.prompt_text))
+
+        now = datetime.now(timezone.utc)
+        cards = []
+        for raw in (result.get("cards") or [])[:MAX_CARD_COUNT]:
+            if not isinstance(raw, dict):
+                continue
+            question, answer = _clean_text(raw.get("question")), _clean_text(raw.get("answer"))
+            if not question or not answer:
+                continue
+
+            tags = [t.strip().lower() for t in raw.get("concept_tags") or [] if isinstance(t, str) and t.strip()][:3]
+            cards.append({
+                "card_id": f"card_{uuid.uuid4().hex[:16]}",
+                "user_id": user_id,
+                "concept_ids": [_slugify(t) for t in tags],
+                "question": question,
+                "answer": answer,
+                "explanation": _clean_text(raw.get("explanation")) or "",
+                "concept_tags": tags,
+                "citations": bundle.resolve(raw.get("sources")),
+                "genre": genre,
+                "topic": topic,
+                "created_at": now,
+            })
+
+        if not cards:
+            logger.error(f"No usable flashcards in LLM response: {str(result)[:500]}")
+            raise LLMError("The AI tutor couldn't create flashcards. Please try again.", status.HTTP_502_BAD_GATEWAY)
+
+        self.cards.insert_many(cards)
+        return [_card_out(c) for c in cards]
+
+    async def list_cards(self, user_id: str, limit: int) -> tuple:
+        query = {"user_id": user_id}
+        docs = self.cards.find(query).sort("created_at", DESCENDING).limit(limit)
+        return [_card_out(d) for d in docs], self.cards.count_documents(query)
+
+
+flashcard_service = FlashcardService()

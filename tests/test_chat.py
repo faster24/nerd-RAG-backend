@@ -118,6 +118,21 @@ async def test_client_timeout_becomes_503(openrouter_key):
 
 
 @pytest.mark.asyncio
+async def test_complete_json_uses_longer_generation_timeout(openrouter_key):
+    seen = {}
+
+    def handler(request):
+        seen["timeout"] = request.extensions["timeout"]["read"]
+        return httpx.Response(200, json={"choices": [{"message": {"content": '{"ok": true}'}}]})
+
+    with _mock_openrouter(handler):
+        assert await OpenRouterClient().complete_json([{"role": "user", "content": "hi"}]) == {"ok": True}
+        assert seen["timeout"] == settings.llm_generation_timeout_seconds
+        await OpenRouterClient().complete([{"role": "user", "content": "hi"}])
+        assert seen["timeout"] == settings.llm_timeout_seconds
+
+
+@pytest.mark.asyncio
 async def test_client_without_key_does_not_call_network():
     def handler(request):
         raise AssertionError("network should not be called")
@@ -150,7 +165,7 @@ def test_build_messages_includes_context_history_and_reasoning():
 
 def test_build_messages_without_context():
     messages = chat_service.build_messages("hello", "", [])
-    assert "No related questions found." in messages[0]["content"]
+    assert "No related material found." in messages[0]["content"]
 
 
 # --- Session endpoints (local MongoDB, throwaway database) ---------------------
@@ -182,6 +197,7 @@ def as_user():
 @pytest.fixture
 def fake_llm():
     with patch.object(chat_service, "search_questions", AsyncMock(return_value=[(SAMPLE_HIT, 0.9)])), \
+         patch.object(chat_service, "search_user_notes", AsyncMock(return_value=[])), \
          patch("apps.chat.service.llm_client.complete", new_callable=AsyncMock) as complete:
         complete.return_value = LLMReply(content="The pH is 7.", reasoning_details=[{"text": "r1"}])
         yield complete
@@ -256,6 +272,21 @@ def test_other_users_session_is_not_found(chat_db, as_user, fake_llm):
     assert client.post(f"/api/v1/chat/sessions/{session_id}/messages", json={"content": "hi"}).status_code == 404
     assert client.get("/api/v1/chat/sessions").json()["total"] == 0
     fake_llm.assert_not_called()
+
+
+def test_delete_session_removes_messages(chat_db, as_user, fake_llm):
+    as_user("user_a")
+    session_id = client.post("/api/v1/chat/sessions", json={}).json()["id"]
+    client.post(f"/api/v1/chat/sessions/{session_id}/messages", json={"content": "hi"})
+
+    as_user("user_b")
+    assert client.delete(f"/api/v1/chat/sessions/{session_id}").status_code == 404
+
+    as_user("user_a")
+    assert client.delete(f"/api/v1/chat/sessions/{session_id}").status_code == 200
+    assert client.get(f"/api/v1/chat/sessions/{session_id}/messages").status_code == 404
+    assert chat_db["chat_messages"].count_documents({"session_id": session_id}) == 0
+    assert client.delete(f"/api/v1/chat/sessions/{session_id}").status_code == 404
 
 
 def test_message_pagination(chat_db, as_user, fake_llm):

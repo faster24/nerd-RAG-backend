@@ -17,6 +17,7 @@ from apps.documents.schemas import (
     QuestionUploadResponse,
 )
 from core.middleware import verify_token
+from core.settings import settings
 import logging
 
 logger = logging.getLogger(__name__)
@@ -24,9 +25,13 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1/documents", tags=["Documents"])
 
 
+class EmptyDocumentError(Exception):
+    message = "No readable text found in this file. Scanned PDFs (images of text) aren't supported yet."
+
+
 class ChunkingConfig(BaseModel):
-    chunk_size: Optional[int] = 500
-    chunk_overlap: Optional[int] = 50
+    chunk_size: Optional[int] = settings.chunk_size
+    chunk_overlap: Optional[int] = settings.chunk_overlap
 
 
 async def process_document(
@@ -58,8 +63,8 @@ async def process_document(
             detail=f"Invalid file type. Allowed types: {', '.join(allowed_types)}"
         )
 
-    chunk_size = config.chunk_size if config and config.chunk_size else 500
-    chunk_overlap = config.chunk_overlap if config and config.chunk_overlap else 50
+    chunk_size = config.chunk_size if config and config.chunk_size else settings.chunk_size
+    chunk_overlap = config.chunk_overlap if config and config.chunk_overlap else settings.chunk_overlap
 
     metadata = await document_service.create_document_metadata(
         user_id=user_id,
@@ -77,6 +82,8 @@ async def process_document(
         )
         
         text = extract_text(file_content, file_type)
+        if not text.strip():
+            raise EmptyDocumentError()
         
         chunks = chunk_text(
             text,
@@ -86,7 +93,7 @@ async def process_document(
         
         if chunks:
             embeddings = embed_texts(chunks)
-            await document_service.save_chunks(metadata.id, chunks, embeddings)
+            await document_service.save_chunks(metadata.id, user_id, chunks, embeddings)
         else:
             embeddings = []
         
@@ -110,6 +117,16 @@ async def process_document(
             document=final_metadata
         )
     
+    except EmptyDocumentError:
+        await document_service.update_document_status(
+            metadata.id,
+            DocumentStatus.FAILED,
+            error_message=EmptyDocumentError.message,
+        )
+        raise HTTPException(
+            status_code=422,  # constant name differs across Starlette versions
+            detail=EmptyDocumentError.message,
+        )
     except Exception as e:
         logger.error(f"Error processing document: {e}")
         await document_service.update_document_status(
@@ -131,8 +148,8 @@ async def process_document(
 )
 async def upload_document(
     file: UploadFile = File(...),
-    chunk_size: int = Form(500),
-    chunk_overlap: int = Form(50),
+    chunk_size: int = Form(settings.chunk_size),
+    chunk_overlap: int = Form(settings.chunk_overlap),
     user_data: dict = Depends(verify_token)
 ):
     user_id = user_data["uid"]
@@ -150,8 +167,8 @@ async def upload_document(
 )
 async def upload_documents_batch(
     files: List[UploadFile] = File(...),
-    chunk_size: int = Form(500),
-    chunk_overlap: int = Form(50),
+    chunk_size: int = Form(settings.chunk_size),
+    chunk_overlap: int = Form(settings.chunk_overlap),
     user_data: dict = Depends(verify_token)
 ):
     user_id = user_data["uid"]

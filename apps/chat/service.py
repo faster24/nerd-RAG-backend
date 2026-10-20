@@ -5,13 +5,13 @@ from typing import List, Optional, Tuple
 
 from bson import ObjectId
 from fastapi import status
-from langchain_mongodb import MongoDBAtlasVectorSearch
 from pymongo import ASCENDING, DESCENDING
 from pymongo.collection import Collection
 
 from apps.chat.llm import LLMError, llm_client
 from apps.chat.schemas import ChatSource
-from apps.documents.service import get_embeddings
+from apps.documents.service import document_service
+from apps.retrieval.service import format_question_context, retrieval_service
 from core.mongo import get_database
 from core.settings import settings
 
@@ -21,10 +21,12 @@ DEFAULT_SESSION_TITLE = "New chat"
 
 TUTOR_SYSTEM_PROMPT = """You are StudyBuddy, a friendly and patient tutor helping students prepare for exams.
 
-Below are related questions from the platform's exam question bank. Use them as follows:
-- When a question bank entry answers the student's question, base your answer on it and mention the exam source (e.g. "This came up in IGCSE 2023").
-- When the entries are related but don't fully answer it, or explain *what* but not *why*, fill in the gaps with your own subject knowledge. Say briefly when you're going beyond the question bank (e.g. "Going beyond the question bank: ...").
-- When the entries are unrelated, ignore them and answer from your own knowledge.
+Below is context retrieved for this question. It can contain two kinds of material:
+- The student's own uploaded notes (their Knowledge Base). When these are relevant, treat them as the primary source: base your answer on them and name the file (e.g. "In your ICT304 notes...").
+- Entries from the platform's exam question bank. When one answers the question, use it and mention the exam source (e.g. "This came up in IGCSE 2023").
+
+When the context is related but doesn't fully answer the question, or explains *what* but not *why*, fill in the gaps with your own subject knowledge and say briefly that you're going beyond the provided material. When it is unrelated, ignore it and answer from your own knowledge.
+If the student asks about "my notes" or "my file" and nothing relevant was retrieved, say you couldn't find it in their uploaded documents.
 
 How to teach:
 - Explain the underlying concept and reasoning, not just the final answer.
@@ -33,36 +35,8 @@ How to teach:
 - Never invent facts. If you are unsure, say so.
 - If the question has nothing to do with studying, gently steer back to learning.
 
-Question bank context:
+Context:
 {context}"""
-
-
-def format_question_context(search_text: str, meta: dict) -> str:
-    """Render a retrieved question, including its answer and explanation, as LLM context."""
-    question = meta.get("content") or {}
-
-    lines = []
-    if meta.get("subject"):
-        topic = " > ".join(meta.get("topic_path") or [])
-        lines.append(f"Subject: {meta['subject']}" + (f" ({topic})" if topic else ""))
-    if meta.get("exam_source") or meta.get("difficulty"):
-        lines.append(f"Source: {meta.get('exam_source', 'Unknown')}, Difficulty: {meta.get('difficulty', 'Unknown')}")
-
-    lines.append(f"Question: {question.get('question_stem') or search_text}")
-
-    options = question.get("options") or []
-    for option in options:
-        lines.append(f"  {option.get('id')}. {option.get('text')}")
-
-    correct_id = question.get("correct_option_id")
-    if correct_id:
-        correct_text = next((o.get("text") for o in options if o.get("id") == correct_id), None)
-        lines.append(f"Correct answer: {correct_id}" + (f". {correct_text}" if correct_text else ""))
-
-    if question.get("explanation"):
-        lines.append(f"Explanation: {question['explanation']}")
-
-    return "\n".join(lines)
 
 
 def _as_utc(value: datetime) -> datetime:
@@ -97,19 +71,6 @@ class ChatSessionNotFound(Exception):
 
 
 class ChatService:
-    def __init__(self):
-        self.embeddings = get_embeddings()
-        self.questions_collection = get_database()["questions"]
-
-        self.vector_store = MongoDBAtlasVectorSearch(
-            collection=self.questions_collection,
-            embedding=self.embeddings,
-            index_name=settings.mongodb_vector_index_name,
-            relevance_score_fn="cosine",
-            text_key="search_text",
-            embedding_key="embedding",
-        )
-
     @property
     def sessions(self) -> Collection:
         return get_database()["chat_sessions"]
@@ -126,11 +87,11 @@ class ChatService:
 
     async def search_questions(self, query: str, k: int = 5) -> List[Tuple[dict, float]]:
         """Search the questions collection using vector search."""
-        return self.vector_store.similarity_search_with_score(query, k=k)
+        return await retrieval_service.search_questions(query, k=k)
 
     def build_messages(self, message: str, context: str, history: List[dict]) -> List[dict]:
         """Assemble the OpenAI-style message list sent to OpenRouter."""
-        system_prompt = TUTOR_SYSTEM_PROMPT.format(context=context or "No related questions found.")
+        system_prompt = TUTOR_SYSTEM_PROMPT.format(context=context or "No related material found.")
         messages = [{"role": "system", "content": system_prompt}]
 
         for turn in history:
@@ -145,26 +106,54 @@ class ChatService:
         messages.append({"role": "user", "content": message})
         return messages
 
-    async def generate(self, message: str, history: Optional[List[dict]] = None):
-        """Retrieve question bank context and ask the LLM. Returns (reply, sources)."""
-        search_results = await self.search_questions(message)
+    @staticmethod
+    def retrieval_query(message: str, history: List[dict]) -> str:
+        """Include the previous user turn so follow-ups ("explain question 3") still find the right material."""
+        previous = next(
+            (t["content"] for t in reversed(history) if t.get("role") == "user" and isinstance(t.get("content"), str)),
+            None,
+        )
+        return f"{previous}\n{message}" if previous else message
+
+    async def search_user_notes(self, user_id: str, query: str, k: int = 4) -> List[Tuple[dict, float]]:
+        try:
+            return await retrieval_service.search_user_chunks(user_id, query, k=k)
+        except Exception as e:
+            # A missing or outdated index should degrade to question bank only, not fail the chat
+            logger.warning(f"Document chunk search failed: {e}")
+            return []
+
+    async def generate(self, message: str, history: Optional[List[dict]] = None, user_id: Optional[str] = None):
+        """Retrieve the user's notes and question bank context, then ask the LLM. Returns (reply, sources)."""
+        history = history or []
+        query = self.retrieval_query(message, history)
+
+        note_hits = await self.search_user_notes(user_id, query) if user_id else []
+        question_hits = await self.search_questions(query, k=4)
 
         context_parts = []
         sources = []
 
-        for doc, score in search_results:
+        filenames = document_service.get_filenames({doc.metadata.get("document_id") for doc, _ in note_hits})
+        for doc, score in note_hits:
+            text = doc.page_content.strip()
+            filename = filenames.get(doc.metadata.get("document_id"), "uploaded notes")
+            context_parts.append(f"From the student's notes ({filename}):\n{text}")
+            sources.append(ChatSource(subject="Your notes", topic_path=[filename], content=text[:200] + "..."))
+
+        for doc, score in question_hits:
             # page_content holds search_text; the rest of the question document is in metadata
             content = doc.page_content
             meta = doc.metadata
 
-            context_parts.append(format_question_context(content, meta))
+            context_parts.append("From the exam question bank:\n" + format_question_context(content, meta))
             sources.append(ChatSource(
                 subject=meta.get("subject", "Unknown"),
                 topic_path=meta.get("topic_path", []),
                 content=content[:200] + "..." # Snippet
             ))
 
-        llm_messages = self.build_messages(message, "\n\n".join(context_parts), history or [])
+        llm_messages = self.build_messages(message, "\n\n".join(context_parts), history)
         reply = await llm_client.complete(llm_messages)
         return reply, sources
 
@@ -231,6 +220,12 @@ class ChatService:
         docs.reverse()
         return [_message_out(d) for d in docs], next_cursor, total
 
+    async def delete_session(self, session_id: str, user_id: str):
+        """Delete a session and its messages, so the tutor also forgets the conversation."""
+        self._get_owned_session(session_id, user_id)
+        self.messages.delete_many({"session_id": session_id})
+        self.sessions.delete_one({"id": session_id, "user_id": user_id})
+
     async def send_message(self, session_id: str, user_id: str, content: str) -> dict:
         session = self._get_owned_session(session_id, user_id)
         received_at = datetime.now(timezone.utc)
@@ -243,7 +238,7 @@ class ChatService:
         recent.reverse()
 
         # Nothing is stored until the LLM succeeds, so a retry won't duplicate the user's turn
-        reply, sources = await self.generate(content, recent)
+        reply, sources = await self.generate(content, recent, user_id=user_id)
 
         answered_at = datetime.now(timezone.utc)
         user_message = {

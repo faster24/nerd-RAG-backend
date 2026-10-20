@@ -149,21 +149,19 @@ class TestEmbedding:
 
 
 class TestDocumentService:
-    @patch('apps.documents.service.get_redis_client')
-    def test_create_document_metadata(self, mock_get_redis):
-        mock_redis = MagicMock()
-        mock_get_redis.return_value = mock_redis
-
-        service = DocumentService()
+    def test_create_document_metadata(self, test_db):
+        from apps.documents.service import document_service
 
         import asyncio
         async def run_test():
-            metadata = await service.create_document_metadata(
-                user_id="user123",
-                filename="test.pdf",
-                file_type=DocumentType.PDF,
-                file_size=1024
-            )
+            # Metadata lives in MongoDB; write to the throwaway test database, never the real one
+            with patch.object(document_service, "db", test_db):
+                metadata = await document_service.create_document_metadata(
+                    user_id="user123",
+                    filename="test.pdf",
+                    file_type=DocumentType.PDF,
+                    file_size=1024
+                )
 
             assert metadata.id.startswith("doc_")
             assert metadata.user_id == "user123"
@@ -172,9 +170,8 @@ class TestDocumentService:
             assert metadata.file_size == 1024
             assert metadata.status == DocumentStatus.PENDING
 
-            # Verify Redis calls
-            mock_redis.hset.assert_called_once()
-            mock_redis.sadd.assert_called_once()
+            stored = test_db.metadata.find_one({"id": metadata.id})
+            assert stored["status"] == DocumentStatus.PENDING.value
 
         asyncio.run(run_test())
 

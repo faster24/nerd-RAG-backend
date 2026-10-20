@@ -14,6 +14,7 @@ from apps.users.schemas import (
     PasswordResetConfirm,
     MessageResponse,
     SetRoleRequest, UserResponse,
+    UpdateProfileRequest,
 )
 from core.auth_dependencies import require_admin, require_teacher
 from core.middleware import verify_token
@@ -169,6 +170,22 @@ async def confirm_password_reset(reset_confirm: PasswordResetConfirm):
 )
 async def get_current_user(decoded_token: dict = Depends(verify_token)):
     user = await auth_service.get_user_by_uid(decoded_token["uid"])
+    if not user:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="User not found",
+        )
+    return User.from_document(user)
+
+
+@router.patch(
+    "/me",
+    response_model=User,
+    summary="Update current user profile",
+    description="Update the current user's display name. An empty name clears it.",
+)
+async def update_current_user(payload: UpdateProfileRequest, decoded_token: dict = Depends(verify_token)):
+    user = await auth_service.update_profile(decoded_token["uid"], payload.display_name)
     if not user:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

@@ -35,14 +35,18 @@ class Settings(BaseSettings):
     mongodb_vector_index_name: str = "vector_index"
 
     embedding_model: str = "all-MiniLM-L6-v2"
-    chunk_size: int = 500
-    chunk_overlap: int = 50
+    chunk_size: int = 1000
+    chunk_overlap: int = 150
+    # Vector search relevance (0.5 ~ unrelated for this model); hits below it are ignored
+    retrieval_min_score: float = 0.62
 
     openrouter_api_key: str = ""
     openrouter_model: str = "minimax/minimax-m3.1-flash:free"
     openrouter_base_url: str = "https://openrouter.ai/api/v1"
     openrouter_reasoning_enabled: bool = True
     llm_timeout_seconds: float = 60
+    # Flashcard/quiz generation writes much more text than a chat reply
+    llm_generation_timeout_seconds: float = 150
     chat_history_limit: int = 10
 
     max_file_size_mb: int = 50

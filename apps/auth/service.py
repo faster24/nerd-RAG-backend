@@ -166,6 +166,13 @@ class AuthService:
     async def get_user_by_uid(self, uid: str) -> Optional[dict]:
         return self.users.find_one({"uid": uid})
 
+    async def update_profile(self, uid: str, display_name: Optional[str]) -> Optional[dict]:
+        return self.users.find_one_and_update(
+            {"uid": uid},
+            {"$set": {"display_name": display_name}},
+            return_document=ReturnDocument.AFTER,
+        )
+
     async def set_user_role(self, uid: str, role: str):
         result = self.users.update_one({"uid": uid}, {"$set": {"role": role}})
         if result.matched_count == 0:

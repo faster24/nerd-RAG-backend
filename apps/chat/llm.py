@@ -1,4 +1,6 @@
+import json
 import logging
+import re
 from dataclasses import dataclass
 from typing import List, Optional
 
@@ -42,7 +44,7 @@ def _error_for_status(status_code: int, detail: str) -> LLMError:
 
 
 class OpenRouterClient:
-    async def complete(self, messages: List[dict]) -> LLMReply:
+    async def complete(self, messages: List[dict], timeout: Optional[float] = None) -> LLMReply:
         if not settings.openrouter_api_key:
             raise LLMError("The AI tutor is not configured. Set OPENROUTER_API_KEY.")
 
@@ -58,7 +60,7 @@ class OpenRouterClient:
 
         # No automatic retries: on the free tier every retry counts against the daily quota
         try:
-            async with httpx.AsyncClient(timeout=settings.llm_timeout_seconds) as client:
+            async with httpx.AsyncClient(timeout=timeout or settings.llm_timeout_seconds) as client:
                 response = await client.post(
                     f"{settings.openrouter_base_url}/chat/completions",
                     headers=headers,
@@ -96,6 +98,39 @@ class OpenRouterClient:
             raise LLMError("The AI tutor returned an empty response.", status.HTTP_502_BAD_GATEWAY)
 
         return LLMReply(content=content, reasoning_details=message.get("reasoning_details"))
+
+    async def complete_json(self, messages: List[dict]) -> dict:
+        """Ask for a JSON object and parse it. Models sometimes wrap JSON in code fences or prose."""
+        reply = await self.complete(messages, timeout=settings.llm_generation_timeout_seconds)
+        parsed = parse_json_object(reply.content)
+        if parsed is None:
+            logger.error(f"LLM returned non-JSON content: {reply.content[:500]}")
+            raise LLMError(
+                "The AI tutor returned an invalid response. Please try again.",
+                status.HTTP_502_BAD_GATEWAY,
+            )
+        return parsed
+
+
+def parse_json_object(text: str) -> Optional[dict]:
+    text = text.strip()
+    fence = re.search(r"```(?:json)?\s*(.*?)```", text, re.DOTALL)
+    if fence:
+        text = fence.group(1).strip()
+
+    try:
+        value = json.loads(text)
+    except ValueError:
+        # Fall back to the outermost {...} span, in case the model added prose around it
+        start, end = text.find("{"), text.rfind("}")
+        if start == -1 or end <= start:
+            return None
+        try:
+            value = json.loads(text[start:end + 1])
+        except ValueError:
+            return None
+
+    return value if isinstance(value, dict) else None
 
 
 llm_client = OpenRouterClient()

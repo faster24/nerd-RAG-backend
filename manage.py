@@ -9,6 +9,11 @@ from apps.auth.service import auth_service
 from apps.documents.routes import router as documents_router
 from apps.chat.routes import router as chat_router
 from apps.chat.service import chat_service
+from apps.documents.service import document_service
+from apps.flashcards.routes import router as flashcards_router
+from apps.flashcards.service import flashcard_service
+from apps.quizzes.routes import router as quizzes_router
+from apps.quizzes.service import quiz_service
 import logging
 
 logging.basicConfig(
@@ -28,8 +33,15 @@ async def lifespan(app: FastAPI):
     try:
         auth_service.ensure_indexes()
         chat_service.ensure_indexes()
+        flashcard_service.ensure_indexes()
+        quiz_service.ensure_indexes()
     except Exception as e:
         logger.error(f"Failed to create database indexes: {e}")
+
+    try:
+        document_service.ensure_vector_indexes()
+    except Exception as e:
+        logger.error(f"Failed to create vector search indexes: {e}")
     
     # Check Redis connection
     if not check_redis_connection():
@@ -54,6 +66,8 @@ setup_middleware(app)
 app.include_router(auth_router)
 app.include_router(documents_router)
 app.include_router(chat_router)
+app.include_router(flashcards_router)
+app.include_router(quizzes_router)
 
 
 @app.get("/")

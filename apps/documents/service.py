@@ -9,9 +9,12 @@ import logging
 from core.settings import settings
 from core.redis import get_redis_client
 from pymongo import MongoClient
+from pymongo.errors import OperationFailure
+from pymongo.operations import SearchIndexModel
 from langchain_mongodb import MongoDBAtlasVectorSearch
 from langchain_huggingface import HuggingFaceEmbeddings
 from langchain_core.documents import Document
+from langchain_text_splitters import RecursiveCharacterTextSplitter
 from apps.documents.schemas import DocumentMetadata, DocumentStatus, DocumentType, DocumentChunk
 _embeddings = None
 
@@ -75,22 +78,17 @@ def extract_text(file_content: bytes, file_type: DocumentType) -> str:
 
 
 def chunk_text(text: str, chunk_size: int = None, chunk_overlap: int = None) -> List[str]:
+    """Split on paragraph, line, sentence and word boundaries, in that order of preference."""
     chunk_size = chunk_size or settings.chunk_size
-    chunk_overlap = chunk_overlap or settings.chunk_overlap
-    
-    if len(text) <= chunk_size:
-        return [text] if text.strip() else []
-    
-    chunks = []
-    start = 0
-    
-    while start < len(text):
-        end = start + chunk_size
-        chunk = text[start:end]
-        chunks.append(chunk)
-        start = end - chunk_overlap
-    
-    return [chunk for chunk in chunks if chunk.strip()]
+    chunk_overlap = min(chunk_overlap or settings.chunk_overlap, chunk_size // 2)
+
+    splitter = RecursiveCharacterTextSplitter(
+        chunk_size=chunk_size,
+        chunk_overlap=chunk_overlap,
+        separators=["\n\n", "\n", ". ", "? ", "! ", "; ", ", ", " ", ""],
+        keep_separator="end",
+    )
+    return [chunk.strip() for chunk in splitter.split_text(text) if chunk.strip()]
 
 
 def embed_texts(texts: List[str]) -> List[List[float]]:
@@ -209,6 +207,13 @@ class DocumentService:
             {"$set": updates}
         )
     
+    def get_filenames(self, doc_ids) -> dict:
+        """Map document ids to their original filenames in one query."""
+        ids = [doc_id for doc_id in doc_ids if doc_id]
+        if not ids:
+            return {}
+        return {d["id"]: d["filename"] for d in self.db.metadata.find({"id": {"$in": ids}}, {"id": 1, "filename": 1})}
+
     async def get_document(self, doc_id: str) -> Optional[DocumentMetadata]:
         data = self.db.metadata.find_one({"id": doc_id})
         
@@ -248,16 +253,13 @@ class DocumentService:
         
         return documents
     
-    async def save_chunks(self, doc_id: str, chunks: List[str], embeddings: List[List[float]]):
-        # We use LangChain's vector_store to save chunks
-        # LangChain's MongoDBAtlasVectorSearch handles embedding if we don't provide it, 
-        # but here we already have embeddings if we want to use them.
-        # Actually, MongoDBAtlasVectorSearch.add_texts will use the internal embedding function.
-        
+    async def save_chunks(self, doc_id: str, user_id: str, chunks: List[str], embeddings: List[List[float]]):
+        # LangChain stores metadata fields at the top level of each chunk record, next to text/embedding.
+        # user_id is a filter field on the vector index so retrieval can be scoped to one user.
         documents = [
             Document(
                 page_content=chunk,
-                metadata={"document_id": doc_id, "chunk_index": i}
+                metadata={"document_id": doc_id, "user_id": user_id, "chunk_index": i}
             )
             for i, chunk in enumerate(chunks)
         ]
@@ -266,15 +268,15 @@ class DocumentService:
     
     async def get_document_chunks(self, doc_id: str) -> List[DocumentChunk]:
         # Retrieve chunks from MongoDB collection
-        cursor = self.collection.find({"metadata.document_id": doc_id}).sort("metadata.chunk_index", 1)
+        cursor = self.collection.find({"document_id": doc_id}).sort("chunk_index", 1)
         chunks = []
         
         for data in cursor:
             chunks.append(DocumentChunk(
                 document_id=doc_id,
-                chunk_index=data["metadata"]["chunk_index"],
+                chunk_index=data["chunk_index"],
                 content=data["text"],
-                embedding=data.get("embedding") # Note: Atlas Search might not return vector by default
+                embedding=data.get("embedding")
             ))
         
         return chunks
@@ -286,9 +288,48 @@ class DocumentService:
             return False
         
         # Delete chunks from vector collection
-        self.collection.delete_many({"metadata.document_id": doc_id})
+        self.collection.delete_many({"document_id": doc_id})
         
         return True
+
+    def ensure_vector_indexes(self):
+        """Create or upgrade the Atlas Vector Search indexes used for retrieval."""
+        vector_field = {
+            "type": "vector",
+            "path": "embedding",
+            "numDimensions": len(self.embeddings.embed_query("dimension probe")),
+            "similarity": "cosine",
+        }
+        definitions = {
+            self.collection: {"fields": [vector_field, {"type": "filter", "path": "user_id"}]},
+            self.questions_collection: {"fields": [vector_field]},
+        }
+        name = settings.mongodb_vector_index_name
+
+        for collection, definition in definitions.items():
+            if collection.name not in self.db.list_collection_names():
+                self.db.create_collection(collection.name)
+
+            existing = next(iter(collection.list_search_indexes(name)), None)
+            if existing is None:
+                collection.create_search_index(
+                    SearchIndexModel(definition=definition, name=name, type="vectorSearch")
+                )
+                logger.info(f"Created vector index {name} on {collection.name}")
+                continue
+
+            current_paths = {f.get("path") for f in existing.get("latestDefinition", {}).get("fields", [])}
+            wanted_paths = {f["path"] for f in definition["fields"]}
+            if not wanted_paths <= current_paths:
+                try:
+                    collection.update_search_index(name, definition)
+                except OperationFailure:
+                    # Atlas Local cannot update vector indexes in place; rebuild instead
+                    collection.drop_search_index(name)
+                    collection.create_search_index(
+                        SearchIndexModel(definition=definition, name=name, type="vectorSearch")
+                    )
+                logger.info(f"Updated vector index {name} on {collection.name}")
 
     async def add_questions(self, questions: List[dict]) -> int:
         """

@@ -2,3 +2,51 @@ import os
 
 # Settings are read at import time, so the secret must be set before the app is imported
 os.environ.setdefault("JWT_SECRET_KEY", "test-secret-key-that-is-long-enough-for-hs256")
+
+import pytest
+from unittest.mock import patch
+
+
+@pytest.fixture
+def test_db():
+    """Point every service's get_database() at a throwaway local MongoDB database."""
+    from pymongo import MongoClient
+    from pymongo.errors import PyMongoError
+    from core.settings import settings
+
+    mongo = MongoClient(settings.mongodb_uri, serverSelectionTimeoutMS=2000)
+    try:
+        mongo.admin.command("ping")
+    except PyMongoError:
+        pytest.skip("MongoDB is not reachable")
+
+    db = mongo["rag_dashboard_test"]
+    targets = [
+        "apps.auth.service.get_database",
+        "apps.chat.service.get_database",
+        "apps.flashcards.service.get_database",
+        "apps.quizzes.service.get_database",
+    ]
+    patches = [patch(t, lambda: db) for t in targets]
+    for p in patches:
+        p.start()
+    try:
+        yield db
+    finally:
+        for p in patches:
+            p.stop()
+        mongo.drop_database("rag_dashboard_test")
+        mongo.close()
+
+
+@pytest.fixture
+def as_user():
+    """Authenticate requests as the given uid by overriding verify_token."""
+    from core.middleware import verify_token
+    from manage import app
+
+    def login(uid, role="student"):
+        app.dependency_overrides[verify_token] = lambda: {"uid": uid, "role": role}
+
+    yield login
+    app.dependency_overrides = {}
