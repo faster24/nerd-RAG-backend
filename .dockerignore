@@ -36,8 +36,9 @@ venv
 myenv
 .env
 
-# Firebase (keep firebase_credential.json)
+# Legacy Firebase credentials
 firebase-service-account.json
+firebase_credential.json
 
 # Logs
 *.log

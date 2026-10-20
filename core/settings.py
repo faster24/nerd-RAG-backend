@@ -14,23 +14,11 @@ class Settings(BaseSettings):
     host: str = "0.0.0.0"
     port: int = 8000
 
-    firebase_project_id: str = ""
-    firebase_private_key: str = ""
-    firebase_client_email: str = ""
-    firebase_api_key: str = ""
-    firebase_auth_domain: str = ""
-    firebase_storage_bucket: str = ""
-    firebase_messaging_sender_id: str = ""
-    firebase_app_id: str = ""
-
-    firebase_type: str = "service_account"
-    firebase_private_key_id: str = ""
-    firebase_auth_provider_x509_cert_url: str = "https://www.googleapis.com/oauth2/v1/certs"
-    firebase_client_x509_cert_url: str = ""
-
     jwt_secret_key: str = ""
     jwt_algorithm: str = "HS256"
     jwt_access_token_expire_minutes: int = 30
+    jwt_refresh_token_expire_days: int = 7
+    password_reset_expire_minutes: int = 30
 
     allowed_origins_str: str = "http://localhost:3000,http://localhost:8000,http://localhost:5173"
 
@@ -50,8 +38,12 @@ class Settings(BaseSettings):
     chunk_size: int = 500
     chunk_overlap: int = 50
 
-    google_api_key: str = ""
-    gemini_model: str = "gemini-2.0-flash"
+    openrouter_api_key: str = ""
+    openrouter_model: str = "minimax/minimax-m3.1-flash:free"
+    openrouter_base_url: str = "https://openrouter.ai/api/v1"
+    openrouter_reasoning_enabled: bool = True
+    llm_timeout_seconds: float = 60
+    chat_history_limit: int = 10
 
     max_file_size_mb: int = 50
     allowed_file_types_str: str = "pdf,txt,md"

@@ -1,11 +1,11 @@
 from fastapi import HTTPException, status, Depends
 from .roles import Role
-from .middleware import verify_firebase_token
+from .middleware import verify_token
 
 
 def get_user_role(decoded_token: dict) -> Role:
-    """Extract user role from Firebase custom claims, default to STUDENT"""
-    role = decoded_token.get("custom_claims", {}).get("role", Role.STUDENT)
+    """Extract user role from the authenticated user, default to STUDENT"""
+    role = decoded_token.get("role", Role.STUDENT)
     try:
         return Role(role)
     except ValueError:
@@ -20,7 +20,7 @@ def check_role_access(user_role: Role, min_role: Role) -> bool:
 
 def require_role(min_role: Role):
     """Dependency factory for role-based access control"""
-    def dependency(decoded_token: dict = Depends(verify_firebase_token)) -> dict:
+    def dependency(decoded_token: dict = Depends(verify_token)) -> dict:
         user_role = get_user_role(decoded_token)
         if not check_role_access(user_role, min_role):
             raise HTTPException(

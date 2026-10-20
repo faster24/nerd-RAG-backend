@@ -37,9 +37,6 @@ ENV PATH="/opt/venv/bin:$PATH"
 # Copy the application code
 COPY . .
 
-# Ensure the app can read the Firebase credentials
-RUN chmod 644 firebase_credential.json
-
 EXPOSE 8000
 
 # Use the virtual environment's uvicorn to run the app

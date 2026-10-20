@@ -12,6 +12,8 @@ class UserCreate(BaseModel):
     def validate_password(cls, v):
         if len(v) < 8:
             raise ValueError("Password must be at least 8 characters long")
+        if len(v.encode("utf-8")) > 72:
+            raise ValueError("Password must be at most 72 bytes long")
         return v
 
     model_config = ConfigDict(
@@ -134,6 +136,8 @@ class PasswordResetConfirm(BaseModel):
     def validate_new_password(cls, v):
         if len(v) < 8:
             raise ValueError("New password must be at least 8 characters long")
+        if len(v.encode("utf-8")) > 72:
+            raise ValueError("New password must be at most 72 bytes long")
         return v
 
     model_config = ConfigDict(

@@ -3,17 +3,17 @@ from core.auth_dependencies import get_user_role, check_role_access, Role
 
 
 def test_get_user_role_student():
-    token = {"custom_claims": {"role": "student"}}
+    token = {"role": "student"}
     assert get_user_role(token) == Role.STUDENT
 
 
 def test_get_user_role_teacher():
-    token = {"custom_claims": {"role": "teacher"}}
+    token = {"role": "teacher"}
     assert get_user_role(token) == Role.TEACHER
 
 
 def test_get_user_role_admin():
-    token = {"custom_claims": {"role": "admin"}}
+    token = {"role": "admin"}
     assert get_user_role(token) == Role.ADMIN
 
 
@@ -23,7 +23,7 @@ def test_get_user_role_default():
 
 
 def test_get_user_role_invalid():
-    token = {"custom_claims": {"role": "invalid"}}
+    token = {"role": "invalid"}
     assert get_user_role(token) == Role.STUDENT
 
 

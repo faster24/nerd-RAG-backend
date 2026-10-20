@@ -1,6 +1,6 @@
 # 🤖 RAG Dashboard API
 
-Welcome to the RAG Dashboard API! This is a FastAPI-based web service that handles user authentication using Firebase.
+Welcome to the RAG Dashboard API! This is a FastAPI-based web service with built-in JWT authentication (users stored in MongoDB).
 
 ## 🛠️ Quick Setup (3 Easy Steps)
 
@@ -37,9 +37,9 @@ Docker is like a "magic box" that contains everything your app needs.
 
 1. **Install Docker** from https://docker.com
 
-2. **Make sure you have your Firebase credentials**:
-   - Place `firebase_credential.json` in the project root
-   - This file comes from Firebase Console
+2. **Create your `.env` file**:
+   - `cp .env.example .env`
+   - Set `JWT_SECRET_KEY` (see "Configuring Authentication" below)
 
 3. **Run with Docker**:
    ```bash
@@ -68,39 +68,41 @@ If you want to understand how everything works:
    pip install -r requirements.txt
    ```
 
-4. **Set up Firebase** (see below)
+4. **Configure authentication** (see below)
 
 5. **Run the app**:
    ```bash
    python manage.py
    ```
 
-## 🔥 Setting Up Firebase (Important!)
+## 🔐 Configuring Authentication
 
-Firebase is Google's authentication service.
+Authentication is handled by the API itself — no external service is needed.
 
-### Step 1: Create Firebase Project
-1. Go to https://console.firebase.google.com/
-2. Click "Create a project"
-3. Name it something like "rag-dashboard"
-4. Follow the setup wizard
+- Users are stored in the MongoDB `users` collection with bcrypt-hashed passwords.
+- Login returns a short-lived **access token** (`id_token` / `access_token`, 30 min) and a
+  **refresh token** (7 days), both signed JWTs.
+- Logout and password resets revoke every token issued before them.
+- New users get the `student` role. Roles are checked against the database on every request.
 
-### Step 2: Enable Authentication
-1. In your Firebase project, go to "Authentication"
-2. Click "Get started"
-3. Go to "Sign-in method" tab
-4. Enable "Email/Password" sign-in method
+### Step 1: Set a JWT secret
+```bash
+python -c "import secrets; print(secrets.token_urlsafe(64))"
+```
+Put the output in `.env` as `JWT_SECRET_KEY=...`. The app refuses to start without it.
+Changing it logs everyone out.
 
-### Step 3: Get Service Account Key
-1. In Firebase Console, go to "Project settings" (gear icon)
-2. Go to "Service accounts" tab
-3. Click "Generate new private key"
-4. Download the JSON file
-5. Rename it to `firebase_credential.json`
-6. Place it in your project root folder
+### Step 2: Create the first admin
+```bash
+python scripts/create_admin.py admin@example.com 'StrongPassword123' --name "Admin"
+```
+Admins can then change other users' roles with `PUT /api/v1/auth/users/{uid}/role`.
 
-### Step 4: Update .env File
-Your `.env` file should look like this:
+### Password reset
+Email delivery is not implemented yet. `POST /api/v1/auth/password-reset` writes the reset
+code to the **server log**; submit it to `POST /api/v1/auth/password-reset/confirm` as `oob_code`.
+
+### Example `.env`
 ```bash
 # App settings
 APP_NAME=NERD Dashboard
@@ -110,22 +112,27 @@ DEBUG=True
 HOST=0.0.0.0
 PORT=8000
 
-# Firebase (you don't need to change these if using firebase_credential.json)
-FIREBASE_PROJECT_ID=your-project-id
-FIREBASE_API_KEY=your-api-key
+# Authentication
+JWT_SECRET_KEY=your-generated-secret
+JWT_ACCESS_TOKEN_EXPIRE_MINUTES=30
+JWT_REFRESH_TOKEN_EXPIRE_DAYS=7
 
-# Security
-JWT_SECRET_KEY=your-secret-key-here
+# CORS
+ALLOWED_ORIGINS_STR=http://localhost:3000,http://localhost:5173
 
 # Redis (Caching)
 REDIS_HOST=localhost
 REDIS_PORT=6379
 
-# MongoDB Atlas (Vector Storage)
+# MongoDB (Atlas, or local via the mongodb/mongodb-atlas-local Docker image)
 MONGODB_URI=mongodb+srv://<username>:<password>@cluster.mongodb.net/
 MONGODB_DB_NAME=rag_dashboard
 MONGODB_COLLECTION_NAME=documents
 MONGODB_VECTOR_INDEX_NAME=vector_index
+
+# OpenRouter (AI tutor chat) - get a key at https://openrouter.ai/keys
+OPENROUTER_API_KEY=your-openrouter-api-key
+OPENROUTER_MODEL=minimax/minimax-m3.1-flash:free
 ```
 
 ## 🧪 Testing Your API
@@ -155,11 +162,12 @@ curl -X POST http://localhost:8000/api/v1/auth/login \
 ## 📚 Learning Resources
 
 - **FastAPI Docs**: https://fastapi.tiangolo.com/
-- **Firebase Auth**: https://firebase.google.com/docs/auth
+- **PyJWT**: https://pyjwt.readthedocs.io/
 - **Python Virtual Environments**: https://docs.python.org/3/tutorial/venv.html
 - **Docker Basics**: https://docker.com/get-started
 - **Pydantic v2**: https://docs.pydantic.dev/latest/
 - **LangChain**: https://python.langchain.com/
+- **OpenRouter API**: https://openrouter.ai/docs
 - **MongoDB Atlas Vector Search**: https://www.mongodb.com/products/platform/atlas-vector-search
 
 ## 🤝 Contributing

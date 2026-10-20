@@ -14,7 +14,7 @@ from apps.documents.service import (
     DocumentService,
 )
 from apps.documents.schemas import DocumentType, DocumentStatus, DocumentMetadata
-from core.middleware import verify_firebase_token
+from core.middleware import verify_token
 import numpy as np
 
 
@@ -23,7 +23,7 @@ client = TestClient(app)
 
 @pytest.fixture(autouse=True)
 def override_auth_dependency():
-    app.dependency_overrides[verify_firebase_token] = lambda: {"uid": "test_user"}
+    app.dependency_overrides[verify_token] = lambda: {"uid": "test_user"}
     yield
     app.dependency_overrides = {}
 

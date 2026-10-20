@@ -2,12 +2,13 @@ from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 from contextlib import asynccontextmanager
 from core.settings import settings
-from core.firebase import initialize_firebase
 from core.middleware import setup_middleware
 from core.redis import check_redis_connection
 from apps.auth.routes import router as auth_router
+from apps.auth.service import auth_service
 from apps.documents.routes import router as documents_router
 from apps.chat.routes import router as chat_router
+from apps.chat.service import chat_service
 import logging
 
 logging.basicConfig(
@@ -21,7 +22,14 @@ logger = logging.getLogger(__name__)
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     logger.info("Starting application...")
-    initialize_firebase()
+    if not settings.jwt_secret_key:
+        raise RuntimeError("JWT_SECRET_KEY is not set. Add it to your .env file.")
+
+    try:
+        auth_service.ensure_indexes()
+        chat_service.ensure_indexes()
+    except Exception as e:
+        logger.error(f"Failed to create database indexes: {e}")
     
     # Check Redis connection
     if not check_redis_connection():
@@ -37,7 +45,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title=settings.app_name,
     version=settings.app_version,
-    description="RAG Dashboard API with Firebase Authentication",
+    description="RAG Dashboard API with JWT Authentication",
     lifespan=lifespan,
 )
 

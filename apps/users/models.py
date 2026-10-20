@@ -1,4 +1,15 @@
+from datetime import datetime, timezone
+
 from pydantic import BaseModel
+
+
+def _to_iso(value: datetime | None) -> str | None:
+    if value is None:
+        return None
+    # pymongo returns naive datetimes that are already in UTC
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return value.isoformat()
 
 
 class User(BaseModel):
@@ -13,17 +24,15 @@ class User(BaseModel):
     role: str | None = None
 
     @classmethod
-    def from_firebase_user(cls, firebase_user, role=None):
+    def from_document(cls, user: dict):
         return cls(
-            uid=firebase_user.uid,
-            email=firebase_user.email,
-            email_verified=firebase_user.email_verified,
-            display_name=firebase_user.display_name,
-            photo_url=firebase_user.photo_url,
-            provider_id=firebase_user.provider_id,
-            created_at=str(firebase_user.user_metadata.creation_timestamp),
-            last_sign_in_at=str(firebase_user.user_metadata.last_sign_in_timestamp)
-            if firebase_user.user_metadata.last_sign_in_timestamp
-            else None,
-            role=role,
+            uid=user["uid"],
+            email=user["email"],
+            email_verified=user.get("email_verified", False),
+            display_name=user.get("display_name"),
+            photo_url=user.get("photo_url"),
+            provider_id="password",
+            created_at=_to_iso(user["created_at"]),
+            last_sign_in_at=_to_iso(user.get("last_sign_in_at")),
+            role=user.get("role"),
         )

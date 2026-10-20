@@ -7,14 +7,14 @@ import sys
 sys.path.append(os.getcwd())
 
 from manage import app
-from core.middleware import verify_firebase_token
+from core.middleware import verify_token
 from apps.documents.service import document_service
 
 client = TestClient(app)
 
 def test_upload_questions_json():
     # Mock authentication
-    app.dependency_overrides[verify_firebase_token] = lambda: {"uid": "test_user"}
+    app.dependency_overrides[verify_token] = lambda: {"uid": "test_user"}
     
     try:
         # Prepare file

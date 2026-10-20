@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "NERD_Dashboard",
-    "description": "RAG Dashboard API with Firebase Authentication",
+    "description": "RAG Dashboard API with JWT Authentication",
     "version": "1.0.0"
   },
   "paths": {

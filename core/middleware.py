@@ -1,7 +1,9 @@
 from fastapi import Request, HTTPException, status, Depends
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from fastapi.middleware.cors import CORSMiddleware
-from firebase_admin import auth as firebase_auth
+import jwt
+from core.roles import Role
+from core.security import ACCESS_TOKEN_TYPE, decode_token
 from core.settings import settings
 import logging
 
@@ -10,47 +12,45 @@ logger = logging.getLogger(__name__)
 security = HTTPBearer(auto_error=False)
 
 
-async def verify_firebase_token(
+async def verify_token(
     request: Request,
     credentials: HTTPAuthorizationCredentials = Depends(security),
 ) -> dict:
+    from apps.auth.service import auth_service
+
+    if not credentials:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="No authentication credentials provided",
+        )
+
     try:
-        if not credentials:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="No authentication credentials provided",
-            )
-
-        import firebase_admin
-        if not firebase_admin._apps:
-            raise HTTPException(
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail="Firebase authentication is not configured",
-            )
-
-        token = credentials.credentials
-        decoded_token = firebase_auth.verify_id_token(token)
-
-        request.state.user = decoded_token
-        return decoded_token
-    except HTTPException:
-        raise
-    except firebase_auth.ExpiredIdTokenError:
+        payload = decode_token(credentials.credentials, ACCESS_TOKEN_TYPE)
+    except jwt.ExpiredSignatureError:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Token has expired",
         )
-    except firebase_auth.InvalidIdTokenError:
+    except jwt.InvalidTokenError:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid token",
         )
-    except Exception as e:
-        logger.error(f"Authentication error: {str(e)}")
+
+    user = await auth_service.get_user_by_uid(payload["sub"])
+    if not user or user.get("disabled") or user.get("token_version", 0) != payload.get("ver"):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Authentication failed",
+            detail="Token has been revoked",
         )
+
+    current_user = {
+        "uid": user["uid"],
+        "email": user["email"],
+        "role": user.get("role", Role.STUDENT.value),
+    }
+    request.state.user = current_user
+    return current_user
 
 
 def setup_cors_middleware(app):

@@ -15,14 +15,11 @@ client = TestClient(app)
 def test_chat_endpoint_logic():
     # We want to test the endpoint and the service logic
     # Mock the LLM to avoid needing a real API key
-    from langchain_core.messages import AIMessage
-    with patch("apps.chat.service.ChatGoogleGenerativeAI.ainvoke", new_callable=AsyncMock) as mock_ainvoke, \
+    from apps.chat.llm import LLMReply
+    with patch("apps.chat.service.llm_client.complete", new_callable=AsyncMock) as mock_complete, \
          patch("apps.chat.service.ChatService.search_questions") as mock_search:
         
-        mock_ainvoke.return_value = AIMessage(content="Mocked answer based on context.")
-        
-        # Mock search results to return a sample LangChain document
-        from langchain_core.documents import Document
+        mock_complete.return_value = LLMReply(content="Mocked answer based on context.")
         
         # Mock search results to return a sample LangChain document
         from langchain_core.documents import Document

@@ -16,7 +16,7 @@ from apps.documents.schemas import (
     Question,
     QuestionUploadResponse,
 )
-from core.middleware import verify_firebase_token
+from core.middleware import verify_token
 import logging
 
 logger = logging.getLogger(__name__)
@@ -133,7 +133,7 @@ async def upload_document(
     file: UploadFile = File(...),
     chunk_size: int = Form(500),
     chunk_overlap: int = Form(50),
-    user_data: dict = Depends(verify_firebase_token)
+    user_data: dict = Depends(verify_token)
 ):
     user_id = user_data["uid"]
     
@@ -152,7 +152,7 @@ async def upload_documents_batch(
     files: List[UploadFile] = File(...),
     chunk_size: int = Form(500),
     chunk_overlap: int = Form(50),
-    user_data: dict = Depends(verify_firebase_token)
+    user_data: dict = Depends(verify_token)
 ):
     user_id = user_data["uid"]
     config = ChunkingConfig(chunk_size=chunk_size, chunk_overlap=chunk_overlap)
@@ -179,7 +179,7 @@ async def upload_documents_batch(
     description="Get a list of all documents uploaded by the current user."
 )
 async def list_documents(
-    user_data: dict = Depends(verify_firebase_token)
+    user_data: dict = Depends(verify_token)
 ):
     user_id = user_data["uid"]
     documents = await document_service.get_user_documents(user_id)
@@ -194,7 +194,7 @@ async def list_documents(
 )
 async def get_document(
     document_id: str,
-    user_data: dict = Depends(verify_firebase_token)
+    user_data: dict = Depends(verify_token)
 ):
     user_id = user_data["uid"]
     document = await document_service.get_document(document_id)
@@ -226,7 +226,7 @@ async def get_document(
 )
 async def get_document_chunks(
     document_id: str,
-    user_data: dict = Depends(verify_firebase_token)
+    user_data: dict = Depends(verify_token)
 ):
     user_id = user_data["uid"]
     document = await document_service.get_document(document_id)
@@ -259,7 +259,7 @@ async def get_document_chunks(
 )
 async def delete_document(
     document_id: str,
-    user_data: dict = Depends(verify_firebase_token)
+    user_data: dict = Depends(verify_token)
 ):
     user_id = user_data["uid"]
     document = await document_service.get_document(document_id)
@@ -329,7 +329,7 @@ async def health_check():
 )
 async def upload_questions_json(
     file: UploadFile = File(...),
-    user_data: dict = Depends(verify_firebase_token)
+    user_data: dict = Depends(verify_token)
 ):
     if not file.filename.endswith(".json"):
         raise HTTPException(

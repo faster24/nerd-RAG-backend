@@ -2,7 +2,7 @@ import logging
 
 from fastapi import APIRouter, HTTPException, status, Request, Depends
 
-from apps.auth.service import auth_service
+from apps.auth.service import AuthError, auth_service
 from apps.users.models import User
 from apps.users.schemas import (
     UserCreate,
@@ -15,13 +15,20 @@ from apps.users.schemas import (
     MessageResponse,
     SetRoleRequest, UserResponse,
 )
-from core.auth_dependencies import get_user_role, require_admin, require_teacher
-from core.middleware import verify_firebase_token
+from core.auth_dependencies import require_admin, require_teacher
+from core.middleware import verify_token
 from core.roles import Role
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/v1/auth", tags=["Authentication"])
+
+
+def _login_response(user: dict) -> LoginResponse:
+    return LoginResponse(
+        user=UserResponse(**User.from_document(user).model_dump(exclude={"last_sign_in_at"})),
+        tokens=auth_service.issue_tokens(user),
+    )
 
 
 @router.post(
@@ -33,32 +40,15 @@ router = APIRouter(prefix="/api/v1/auth", tags=["Authentication"])
 )
 async def register(user_data: UserCreate):
     try:
-        result = await auth_service.register_user(user_data)
-        firebase_user = result["firebase_user"]
-
-        return LoginResponse(
-            user=UserResponse(
-                uid=firebase_user.uid,
-                email=firebase_user.email,
-                email_verified=firebase_user.email_verified,
-                display_name=firebase_user.display_name,
-                photo_url=firebase_user.photo_url,
-                provider_id=firebase_user.provider_id,
-                created_at=str(firebase_user.user_metadata.creation_timestamp),
-                role=None,
-            ),
-            tokens={
-                "id_token": result["tokens"]["idToken"],
-                "refresh_token": result["tokens"]["refreshToken"],
-                "expires_in": result["tokens"].get("expiresIn", 3600),
-                "token_type": "Bearer",
-            },
-        )
+        user = await auth_service.register_user(user_data)
+        return _login_response(user)
+    except AuthError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.message)
     except Exception as e:
         logger.error(f"Registration failed: {str(e)}")
         raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(e),
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Registration failed",
         )
 
 
@@ -70,33 +60,15 @@ async def register(user_data: UserCreate):
 )
 async def login(user_data: UserLogin):
     try:
-        result = await auth_service.login_user(user_data)
-        firebase_user = result["firebase_user"]
-
-        return LoginResponse(
-            user=UserResponse(
-                uid=firebase_user.uid,
-                email=firebase_user.email,
-                email_verified=firebase_user.email_verified,
-                display_name=firebase_user.display_name,
-                photo_url=firebase_user.photo_url,
-                provider_id=firebase_user.provider_id,
-                created_at=str(firebase_user.user_metadata.creation_timestamp),
-                role=None,
-            ),
-            tokens={
-                "id_token": result["tokens"]["idToken"],
-                "refresh_token": result["tokens"]["refreshToken"],
-                "access_token": result["tokens"].get("accessToken"),
-                "expires_in": result["tokens"].get("expiresIn", 3600),
-                "token_type": "Bearer",
-            },
-        )
+        user = await auth_service.login_user(user_data)
+        return _login_response(user)
+    except AuthError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.message)
     except Exception as e:
         logger.error(f"Login failed: {str(e)}")
         raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail=str(e),
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Login failed",
         )
 
 
@@ -114,13 +86,15 @@ async def refresh_token(refresh_request: RefreshTokenRequest):
             id_token=result["id_token"],
             access_token=result["access_token"],
             refresh_token=result["refresh_token"],
-            expires_in=result.get("expires_in", 3600),
+            expires_in=result["expires_in"],
         )
+    except AuthError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.message)
     except Exception as e:
         logger.error(f"Token refresh failed: {str(e)}")
         raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail=str(e),
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Token refresh failed",
         )
 
 
@@ -128,20 +102,18 @@ async def refresh_token(refresh_request: RefreshTokenRequest):
     "/logout",
     response_model=MessageResponse,
     summary="Logout user",
-    description="Revoke refresh tokens and log out the current user.",
+    description="Revoke all tokens and log out the current user.",
 )
-async def logout(request: Request, user_data: dict = Depends(verify_firebase_token)):
+async def logout(request: Request, user_data: dict = Depends(verify_token)):
     try:
         await auth_service.logout_user(user_data["uid"])
 
         return MessageResponse(message="Logged out successfully")
-    except HTTPException:
-        raise
     except Exception as e:
         logger.error(f"Logout failed: {str(e)}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Logout failed: {str(e)}",
+            detail="Logout failed",
         )
 
 
@@ -149,7 +121,7 @@ async def logout(request: Request, user_data: dict = Depends(verify_firebase_tok
     "/password-reset",
     response_model=MessageResponse,
     summary="Request password reset",
-    description="Send password reset email to the specified email address.",
+    description="Generate a password reset code. The code is currently written to the server log only.",
 )
 async def request_password_reset(reset_request: PasswordResetRequest):
     try:
@@ -162,7 +134,7 @@ async def request_password_reset(reset_request: PasswordResetRequest):
         logger.error(f"Password reset request failed: {str(e)}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Password reset request failed: {str(e)}",
+            detail="Password reset request failed",
         )
 
 
@@ -179,11 +151,13 @@ async def confirm_password_reset(reset_confirm: PasswordResetConfirm):
         )
 
         return MessageResponse(message="Password reset successfully")
+    except AuthError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.message)
     except Exception as e:
         logger.error(f"Password reset confirmation failed: {str(e)}")
         raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Password reset confirmation failed: {str(e)}",
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Password reset confirmation failed",
         )
 
 
@@ -193,10 +167,14 @@ async def confirm_password_reset(reset_confirm: PasswordResetConfirm):
     summary="Get current user profile",
     description="Retrieve the current authenticated user's profile information including role.",
 )
-async def get_current_user(decoded_token: dict = Depends(verify_firebase_token)):
+async def get_current_user(decoded_token: dict = Depends(verify_token)):
     user = await auth_service.get_user_by_uid(decoded_token["uid"])
-    role = get_user_role(decoded_token)
-    return User.from_firebase_user(user, role=role)
+    if not user:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="User not found",
+        )
+    return User.from_document(user)
 
 
 @router.get(
@@ -222,7 +200,7 @@ async def teacher_dashboard(decoded_token: dict = Depends(require_teacher)):
     summary="Student dashboard",
     description="Access student dashboard. Requires any authenticated role.",
 )
-async def student_dashboard(decoded_token: dict = Depends(verify_firebase_token)):
+async def student_dashboard(decoded_token: dict = Depends(verify_token)):
     return {"message": "Welcome to student dashboard"}
 
 
@@ -233,19 +211,19 @@ async def student_dashboard(decoded_token: dict = Depends(verify_firebase_token)
     description="Update the role of a specific user. Requires admin privileges.",
 )
 async def update_user_role(uid: str, role_data: SetRoleRequest, decoded_token: dict = Depends(require_admin)):
+    if role_data.role not in [r.value for r in Role]:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid role. Must be one of: student, teacher, admin",
+        )
     try:
-        if role_data.role not in [r.value for r in Role]:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Invalid role. Must be one of: student, teacher, admin",
-            )
         await auth_service.set_user_role(uid, role_data.role)
         return MessageResponse(message=f"Role updated to {role_data.role}")
-    except HTTPException:
-        raise
+    except AuthError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.message)
     except Exception as e:
         logger.error(f"Role update failed: {str(e)}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to update role: {str(e)}",
+            detail="Failed to update role",
         )
