@@ -8,7 +8,7 @@ from fastapi import status
 from pymongo import ASCENDING, DESCENDING
 from pymongo.collection import Collection
 
-from apps.chat.llm import LLMError, llm_client
+from apps.chat.llm import LLMError, llm_client, provider_for
 from apps.chat.schemas import ChatSource
 from apps.documents.service import document_service
 from apps.retrieval.service import format_question_context, retrieval_service
@@ -55,7 +55,6 @@ def _session_out(session: dict) -> dict:
 
 
 def _message_out(message: dict) -> dict:
-    # reasoning_details stays server-side; it is only replayed to the LLM
     return {
         "id": message["id"],
         "session_id": message["session_id"],
@@ -90,18 +89,14 @@ class ChatService:
         return await retrieval_service.search_questions(query, k=k)
 
     def build_messages(self, message: str, context: str, history: List[dict]) -> List[dict]:
-        """Assemble the OpenAI-style message list sent to OpenRouter."""
+        """Assemble the chat turns sent to the LLM CLI."""
         system_prompt = TUTOR_SYSTEM_PROMPT.format(context=context or "No related material found.")
         messages = [{"role": "system", "content": system_prompt}]
 
         for turn in history:
             if turn.get("role") not in ("user", "assistant") or not isinstance(turn.get("content"), str):
                 continue
-            entry = {"role": turn["role"], "content": turn["content"]}
-            if turn["role"] == "assistant" and turn.get("reasoning_details"):
-                # Passed back unmodified so the model can continue its earlier reasoning
-                entry["reasoning_details"] = turn["reasoning_details"]
-            messages.append(entry)
+            messages.append({"role": turn["role"], "content": turn["content"]})
 
         messages.append({"role": "user", "content": message})
         return messages
@@ -154,7 +149,7 @@ class ChatService:
             ))
 
         llm_messages = self.build_messages(message, "\n\n".join(context_parts), history)
-        reply = await llm_client.complete(llm_messages)
+        reply = await llm_client.complete(llm_messages, provider_for(user_id))
         return reply, sources
 
     async def get_chat_response(self, message: str, history: List[dict] = None) -> Tuple[str, List[ChatSource]]:
@@ -249,7 +244,6 @@ class ChatService:
             "role": "user",
             "content": content,
             "sources": None,
-            "reasoning_details": None,
             "created_at": received_at,
         }
         assistant_message = {
@@ -260,7 +254,6 @@ class ChatService:
             "role": "assistant",
             "content": reply.content,
             "sources": [s.model_dump() for s in sources],
-            "reasoning_details": reply.reasoning_details,
             "created_at": answered_at,
         }
         self.messages.insert_many([user_message, assistant_message])

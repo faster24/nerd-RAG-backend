@@ -1,7 +1,9 @@
-from typing import Optional
+from typing import Literal, Optional
+
+from pydantic import BaseModel
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from apps.chat.llm import LLMError
+from apps.chat.llm import PROVIDERS, LLMError, installed, llm_client, provider_for, resolve
 from apps.chat.schemas import (
     ChatRequest,
     ChatResponse,
@@ -122,3 +124,30 @@ async def send_session_message(
     except Exception as e:
         logger.error(f"Error sending chat message: {e}")
         raise HTTPException(status_code=500, detail="Failed to generate a response")
+
+
+class ProviderTestRequest(BaseModel):
+    provider: Literal["claude", "codex", "gemini"]
+
+
+@router.get("/llm/providers", summary="List AI CLIs installed on this machine")
+async def list_providers(user_data: dict = Depends(verify_token)):
+    available = installed()
+    try:
+        active = resolve(provider_for(user_data["uid"]))
+    except LLMError:
+        active = None
+    return {"providers": [{"id": p, "installed": p in available} for p in PROVIDERS], "active": active}
+
+
+@router.post("/llm/test", summary="Send a tiny prompt to check an AI CLI is logged in")
+async def test_provider(payload: ProviderTestRequest, user_data: dict = Depends(verify_token)):
+    if payload.provider not in installed():
+        return {"ok": False, "message": f"{payload.provider} is not installed on this machine."}
+    try:
+        reply = await llm_client.complete(
+            [{"role": "user", "content": "Reply with exactly: OK"}], payload.provider, timeout=60
+        )
+    except LLMError as e:
+        return {"ok": False, "message": e.message}
+    return {"ok": True, "message": reply.content[:200]}

@@ -217,6 +217,19 @@ def test_update_profile(test_db, as_user):
     assert client.patch("/api/v1/auth/me", json={"display_name": "x" * 101}).status_code == 422
 
 
+def test_update_llm_provider_keeps_display_name(test_db, as_user):
+    test_db["users"].insert_one({
+        "uid": "user_a", "email": "a@example.com", "display_name": "Jane", "role": "student",
+        "created_at": datetime.now(timezone.utc), "token_version": 0,
+    })
+    as_user("user_a")
+
+    data = client.patch("/api/v1/auth/me", json={"llm_provider": "codex"}).json()
+    assert data["llm_provider"] == "codex"
+    assert data["display_name"] == "Jane"
+    assert client.patch("/api/v1/auth/me", json={"llm_provider": "rm -rf"}).status_code == 422
+
+
 # --- Document chunk storage ------------------------------------------------------
 
 async def _noop(*args, **kwargs):

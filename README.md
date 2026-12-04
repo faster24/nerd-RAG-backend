@@ -130,9 +130,7 @@ MONGODB_DB_NAME=rag_dashboard
 MONGODB_COLLECTION_NAME=documents
 MONGODB_VECTOR_INDEX_NAME=vector_index
 
-# OpenRouter (AI tutor chat) - get a key at https://openrouter.ai/keys
-OPENROUTER_API_KEY=your-openrouter-api-key
-OPENROUTER_MODEL=minimax/minimax-m3.1-flash:free
+# LLM: no key needed. Install and log in to claude, codex or gemini CLI on this machine.
 ```
 
 ## 🧪 Testing Your API
@@ -167,7 +165,6 @@ curl -X POST http://localhost:8000/api/v1/auth/login \
 - **Docker Basics**: https://docker.com/get-started
 - **Pydantic v2**: https://docs.pydantic.dev/latest/
 - **LangChain**: https://python.langchain.com/
-- **OpenRouter API**: https://openrouter.ai/docs
 - **MongoDB Atlas Vector Search**: https://www.mongodb.com/products/platform/atlas-vector-search
 
 ## 🤝 Contributing

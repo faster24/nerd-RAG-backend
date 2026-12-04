@@ -40,10 +40,6 @@ class Settings(BaseSettings):
     # Vector search relevance (0.5 ~ unrelated for this model); hits below it are ignored
     retrieval_min_score: float = 0.62
 
-    openrouter_api_key: str = ""
-    openrouter_model: str = "minimax/minimax-m3.1-flash:free"
-    openrouter_base_url: str = "https://openrouter.ai/api/v1"
-    openrouter_reasoning_enabled: bool = True
     llm_timeout_seconds: float = 60
     # Flashcard/quiz generation writes much more text than a chat reply
     llm_generation_timeout_seconds: float = 150

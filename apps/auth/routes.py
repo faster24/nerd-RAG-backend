@@ -182,10 +182,10 @@ async def get_current_user(decoded_token: dict = Depends(verify_token)):
     "/me",
     response_model=User,
     summary="Update current user profile",
-    description="Update the current user's display name. An empty name clears it.",
+    description="Update the current user's display name and/or AI provider. Only fields sent are changed; an empty name clears it.",
 )
 async def update_current_user(payload: UpdateProfileRequest, decoded_token: dict = Depends(verify_token)):
-    user = await auth_service.update_profile(decoded_token["uid"], payload.display_name)
+    user = await auth_service.update_profile(decoded_token["uid"], payload.model_dump(exclude_unset=True))
     if not user:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

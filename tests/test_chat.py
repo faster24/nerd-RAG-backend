@@ -1,14 +1,13 @@
-import json
+import asyncio
 from unittest.mock import AsyncMock, patch
 
-import httpx
 import pytest
 from fastapi.testclient import TestClient
 from langchain_core.documents import Document
 from pymongo import MongoClient
 from pymongo.errors import PyMongoError
 
-from apps.chat.llm import LLMError, LLMReply, OpenRouterClient
+from apps.chat.llm import PROVIDERS, CliClient, LLMError, LLMReply
 from apps.chat.service import chat_service
 from core.middleware import verify_token
 from core.settings import settings
@@ -32,123 +31,119 @@ SAMPLE_HIT = Document(
 )
 
 
-# --- OpenRouter client ---------------------------------------------------------
+# --- CLI client ------------------------------------------------------------------
 
-def _mock_openrouter(handler):
-    """Route the client's httpx calls to `handler` instead of the network."""
-    real_client = httpx.AsyncClient
-    return patch(
-        "apps.chat.llm.httpx.AsyncClient",
-        lambda **kwargs: real_client(transport=httpx.MockTransport(handler), **kwargs),
-    )
+class FakeProc:
+    def __init__(self, stdout=b"", stderr=b"", returncode=0, hang=False):
+        self.stdout, self.stderr, self.returncode, self.hang = stdout, stderr, returncode, hang
+        self.killed = False
+        self.stdin_seen = None
+
+    async def communicate(self, data):
+        self.stdin_seen = data
+        if self.hang:
+            await asyncio.sleep(10)
+        return self.stdout, self.stderr
+
+    def kill(self):
+        self.killed = True
+
+    async def wait(self):
+        return self.returncode
 
 
-@pytest.fixture
-def openrouter_key():
-    with patch.object(settings, "openrouter_api_key", "test-key"):
-        yield
+def _cli(proc, installed=("claude", "codex", "gemini")):
+    """Pretend `installed` CLIs are on PATH and every subprocess is `proc`."""
+    calls = []
+
+    async def fake_exec(*argv, **kwargs):
+        calls.append({"argv": argv, **kwargs})
+        return proc
+
+    which = patch("apps.chat.llm.shutil.which", lambda name: f"/bin/{name}" if name in installed else None)
+    spawn = patch("apps.chat.llm.asyncio.create_subprocess_exec", fake_exec)
+    return which, spawn, calls
 
 
 @pytest.mark.asyncio
-async def test_client_sends_expected_request_and_parses_reply(openrouter_key):
-    captured = {}
-
-    def handler(request):
-        captured["url"] = str(request.url)
-        captured["auth"] = request.headers["authorization"]
-        captured["body"] = json.loads(request.content)
-        return httpx.Response(200, json={"choices": [{"message": {
-            "role": "assistant",
-            "content": "pH 7",
-            "reasoning_details": [{"type": "reasoning.text", "text": "thinking"}],
-        }}]})
-
-    with _mock_openrouter(handler):
-        reply = await OpenRouterClient().complete([{"role": "user", "content": "hi"}])
+async def test_cli_sends_flattened_prompt_on_stdin_in_empty_dir():
+    proc = FakeProc(stdout=b"pH 7\n")
+    which, spawn, calls = _cli(proc)
+    with which, spawn:
+        reply = await CliClient().complete(
+            [{"role": "system", "content": "Be a tutor."}, {"role": "user", "content": "neutral pH?"}], "codex"
+        )
 
     assert reply.content == "pH 7"
-    assert reply.reasoning_details == [{"type": "reasoning.text", "text": "thinking"}]
-    assert captured["url"] == f"{settings.openrouter_base_url}/chat/completions"
-    assert captured["auth"] == "Bearer test-key"
-    assert captured["body"]["model"] == settings.openrouter_model
-    assert captured["body"]["reasoning"] == {"enabled": True}
+    assert calls[0]["argv"] == tuple(PROVIDERS["codex"])
+    assert "studybuddy-llm-" in calls[0]["cwd"]
+    assert proc.stdin_seen.decode() == "Be a tutor.\n\nStudent: neutral pH?"
 
 
-@pytest.mark.parametrize("status_code,expected", [
-    (429, 429),  # usage limit is passed through
-    (401, 503),  # bad key must not look like an expired login to the frontend
-    (402, 503),
-    (500, 503),
-    (400, 502),
+@pytest.mark.asyncio
+async def test_cli_falls_back_to_first_installed_provider():
+    which, spawn, calls = _cli(FakeProc(stdout=b"ok"), installed=("gemini",))
+    with which, spawn:
+        await CliClient().complete([{"role": "user", "content": "hi"}], "claude")
+        await CliClient().complete([{"role": "user", "content": "hi"}], "not-a-cli")
+    assert [c["argv"][0] for c in calls] == ["gemini", "gemini"]
+
+
+@pytest.mark.asyncio
+async def test_cli_none_installed_is_503_without_spawning():
+    which, spawn, calls = _cli(FakeProc(), installed=())
+    with which, spawn, pytest.raises(LLMError) as exc:
+        await CliClient().complete([{"role": "user", "content": "hi"}])
+    assert exc.value.status_code == 503
+    assert calls == []
+
+
+@pytest.mark.parametrize("stderr,expected_status,expected_text", [
+    (b"ERROR: Your access token could not be refreshed. Please log out and sign in again.", 503, "codex login"),
+    (b"You've hit your usage limit.", 429, "usage limit"),
+    (b"segfault", 503, "could not process"),
 ])
 @pytest.mark.asyncio
-async def test_client_maps_http_errors(openrouter_key, status_code, expected):
-    with _mock_openrouter(lambda request: httpx.Response(status_code, json={"error": {"message": "x"}})):
-        with pytest.raises(LLMError) as exc:
-            await OpenRouterClient().complete([{"role": "user", "content": "hi"}])
-    assert exc.value.status_code == expected
+async def test_cli_errors_map_to_friendly_messages(stderr, expected_status, expected_text):
+    which, spawn, _ = _cli(FakeProc(stderr=stderr, returncode=1))
+    with which, spawn, pytest.raises(LLMError) as exc:
+        await CliClient().complete([{"role": "user", "content": "hi"}], "codex")
+    assert exc.value.status_code == expected_status  # never 401: the frontend would log the user out
+    assert expected_text in exc.value.message
 
 
 @pytest.mark.asyncio
-async def test_client_handles_error_inside_200_body(openrouter_key):
-    body = {"error": {"code": 429, "message": "Rate limit exceeded"}}
-    with _mock_openrouter(lambda request: httpx.Response(200, json=body)):
-        with pytest.raises(LLMError) as exc:
-            await OpenRouterClient().complete([{"role": "user", "content": "hi"}])
-    assert exc.value.status_code == 429
+async def test_cli_empty_output_is_an_error():
+    which, spawn, _ = _cli(FakeProc(stdout=b"  \n"))
+    with which, spawn, pytest.raises(LLMError):
+        await CliClient().complete([{"role": "user", "content": "hi"}], "claude")
 
 
 @pytest.mark.asyncio
-async def test_client_handles_empty_choices(openrouter_key):
-    with _mock_openrouter(lambda request: httpx.Response(200, json={"choices": []})):
-        with pytest.raises(LLMError) as exc:
-            await OpenRouterClient().complete([{"role": "user", "content": "hi"}])
-    assert exc.value.status_code == 502
-
-
-@pytest.mark.asyncio
-async def test_client_timeout_becomes_503(openrouter_key):
-    def handler(request):
-        raise httpx.ReadTimeout("timed out", request=request)
-
-    with _mock_openrouter(handler):
-        with pytest.raises(LLMError) as exc:
-            await OpenRouterClient().complete([{"role": "user", "content": "hi"}])
+async def test_cli_timeout_kills_process():
+    proc = FakeProc(hang=True)
+    which, spawn, _ = _cli(proc)
+    with which, spawn, pytest.raises(LLMError) as exc:
+        await CliClient().complete([{"role": "user", "content": "hi"}], "gemini", timeout=0.05)
+    assert proc.killed
     assert exc.value.status_code == 503
+    assert "gemini" in exc.value.message
 
 
 @pytest.mark.asyncio
-async def test_complete_json_uses_longer_generation_timeout(openrouter_key):
-    seen = {}
-
-    def handler(request):
-        seen["timeout"] = request.extensions["timeout"]["read"]
-        return httpx.Response(200, json={"choices": [{"message": {"content": '{"ok": true}'}}]})
-
-    with _mock_openrouter(handler):
-        assert await OpenRouterClient().complete_json([{"role": "user", "content": "hi"}]) == {"ok": True}
-        assert seen["timeout"] == settings.llm_generation_timeout_seconds
-        await OpenRouterClient().complete([{"role": "user", "content": "hi"}])
-        assert seen["timeout"] == settings.llm_timeout_seconds
-
-
-@pytest.mark.asyncio
-async def test_client_without_key_does_not_call_network():
-    def handler(request):
-        raise AssertionError("network should not be called")
-
-    with patch.object(settings, "openrouter_api_key", ""), _mock_openrouter(handler):
-        with pytest.raises(LLMError) as exc:
-            await OpenRouterClient().complete([{"role": "user", "content": "hi"}])
-    assert exc.value.status_code == 503
+async def test_complete_json_parses_and_uses_generation_timeout():
+    client_ = CliClient()
+    with patch.object(client_, "complete", AsyncMock(return_value=LLMReply(content='```json\n{"ok": true}\n```'))) as complete:
+        assert await client_.complete_json([{"role": "user", "content": "hi"}], "claude") == {"ok": True}
+    assert complete.call_args.kwargs["timeout"] == settings.llm_generation_timeout_seconds
 
 
 # --- Message building ----------------------------------------------------------
 
-def test_build_messages_includes_context_history_and_reasoning():
+def test_build_messages_includes_context_and_history():
     history = [
         {"role": "user", "content": "first question"},
-        {"role": "assistant", "content": "first answer", "reasoning_details": [{"text": "r1"}]},
+        {"role": "assistant", "content": "first answer"},
         {"role": "system", "content": "ignored"},
         {"role": "user", "content": None},
     ]
@@ -158,7 +153,7 @@ def test_build_messages_includes_context_history_and_reasoning():
     assert "Question: pH?" in messages[0]["content"]
     assert messages[1:] == [
         {"role": "user", "content": "first question"},
-        {"role": "assistant", "content": "first answer", "reasoning_details": [{"text": "r1"}]},
+        {"role": "assistant", "content": "first answer"},
         {"role": "user", "content": "follow up"},
     ]
 
@@ -199,7 +194,7 @@ def fake_llm():
     with patch.object(chat_service, "search_questions", AsyncMock(return_value=[(SAMPLE_HIT, 0.9)])), \
          patch.object(chat_service, "search_user_notes", AsyncMock(return_value=[])), \
          patch("apps.chat.service.llm_client.complete", new_callable=AsyncMock) as complete:
-        complete.return_value = LLMReply(content="The pH is 7.", reasoning_details=[{"text": "r1"}])
+        complete.return_value = LLMReply(content="The pH is 7.")
         yield complete
 
 
@@ -218,7 +213,7 @@ def test_create_session_without_body(chat_db, as_user):
     assert data["created_at"].endswith(("Z", "+00:00"))  # timezone-aware UTC
 
 
-def test_send_message_stores_both_turns_and_hides_reasoning(chat_db, as_user, fake_llm):
+def test_send_message_stores_both_turns(chat_db, as_user, fake_llm):
     as_user("user_a")
     session_id = client.post("/api/v1/chat/sessions", json={}).json()["id"]
 
@@ -228,19 +223,17 @@ def test_send_message_stores_both_turns_and_hides_reasoning(chat_db, as_user, fa
     assert reply["role"] == "assistant"
     assert reply["content"] == "The pH is 7."
     assert reply["sources"][0]["subject"] == "Chemistry"
-    assert "reasoning_details" not in reply
 
     listing = client.get(f"/api/v1/chat/sessions/{session_id}/messages").json()
     assert listing["total"] == 2
     assert [m["role"] for m in listing["messages"]] == ["user", "assistant"]
-    assert all("reasoning_details" not in m for m in listing["messages"])
 
     # Default title is replaced by the first message
     session = client.get("/api/v1/chat/sessions").json()["sessions"][0]
     assert session["title"] == "What is neutral pH?"
 
 
-def test_follow_up_replays_history_with_reasoning(chat_db, as_user, fake_llm):
+def test_follow_up_replays_history(chat_db, as_user, fake_llm):
     as_user("user_a")
     session_id = client.post("/api/v1/chat/sessions", json={"title": "pH"}).json()["id"]
     client.post(f"/api/v1/chat/sessions/{session_id}/messages", json={"content": "What is neutral pH?"})
@@ -248,7 +241,7 @@ def test_follow_up_replays_history_with_reasoning(chat_db, as_user, fake_llm):
 
     sent = fake_llm.call_args_list[1].args[0]
     assert [m["role"] for m in sent] == ["system", "user", "assistant", "user"]
-    assert sent[2]["reasoning_details"] == [{"text": "r1"}]
+    assert sent[2] == {"role": "assistant", "content": "The pH is 7."}
     assert sent[3]["content"] == "Are you sure?"
 
 

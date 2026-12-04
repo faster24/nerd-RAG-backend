@@ -1,15 +1,30 @@
+import asyncio
 import json
 import logging
 import re
+import shutil
+import tempfile
 from dataclasses import dataclass
 from typing import List, Optional
 
-import httpx
 from fastapi import status
 
+from core.mongo import get_database
 from core.settings import settings
 
 logger = logging.getLogger(__name__)
+
+# Fixed argv per provider; the prompt goes on stdin. Tools are off and the cwd is an empty
+# temp dir, so the CLI can only answer, never read or change files on this machine.
+PROVIDERS = {
+    "claude": ["claude", "-p", "--output-format", "text", "--tools", "",
+               "--strict-mcp-config", "--no-session-persistence", "--setting-sources", ""],
+    "codex": ["codex", "exec", "--sandbox", "read-only", "--skip-git-repo-check", "--ephemeral", "-"],
+    "gemini": ["gemini", "-p", "", "-o", "text", "--approval-mode", "plan"],
+}
+LOGIN_COMMANDS = {"claude": "claude auth login", "codex": "codex login", "gemini": "gemini"}
+_LOGIN_HINTS = ("login", "log in", "log out", "sign in", "authenticat", "unauthorized", "401")
+_LIMIT_HINTS = ("usage limit", "rate limit", "quota", "429")
 
 
 class LLMError(Exception):
@@ -22,86 +37,84 @@ class LLMError(Exception):
 @dataclass
 class LLMReply:
     content: str
-    # Provider-specific reasoning blocks; must be sent back unmodified on later turns
-    reasoning_details: Optional[list] = None
 
 
-def _error_for_status(status_code: int, detail: str) -> LLMError:
-    # Never surface 401/403 to the client: the frontend treats 401 as an expired login
-    if status_code in (401, 403):
-        return LLMError("The AI tutor is not configured correctly.")
-    if status_code == 402:
-        return LLMError("The AI tutor has run out of credits.")
-    if status_code == 429:
-        return LLMError(
-            "The AI tutor has reached its usage limit. Please try again later.",
-            status.HTTP_429_TOO_MANY_REQUESTS,
-        )
-    if status_code == 408 or status_code >= 500:
-        return LLMError("The AI tutor is busy right now. Please try again in a moment.")
-    logger.error(f"OpenRouter request rejected ({status_code}): {detail}")
-    return LLMError("The AI tutor could not process this request.", status.HTTP_502_BAD_GATEWAY)
+def installed() -> List[str]:
+    return [name for name, argv in PROVIDERS.items() if shutil.which(argv[0])]
 
 
-class OpenRouterClient:
-    async def complete(self, messages: List[dict], timeout: Optional[float] = None) -> LLMReply:
-        if not settings.openrouter_api_key:
-            raise LLMError("The AI tutor is not configured. Set OPENROUTER_API_KEY.")
+def resolve(provider: Optional[str]) -> str:
+    available = installed()
+    if provider in available:
+        return provider
+    if not available:
+        raise LLMError("No AI CLI found. Install Claude Code, Codex or Gemini CLI on this machine.")
+    return available[0]
 
-        payload = {"model": settings.openrouter_model, "messages": messages}
-        if settings.openrouter_reasoning_enabled:
-            payload["reasoning"] = {"enabled": True}
 
-        headers = {
-            "Authorization": f"Bearer {settings.openrouter_api_key}",
-            "Content-Type": "application/json",
-            "X-Title": settings.app_name,
-        }
+def provider_for(user_id: Optional[str]) -> Optional[str]:
+    if not user_id:
+        return None
+    user = get_database()["users"].find_one({"uid": user_id}, {"llm_provider": 1})
+    return (user or {}).get("llm_provider")
 
-        # No automatic retries: on the free tier every retry counts against the daily quota
-        try:
-            async with httpx.AsyncClient(timeout=timeout or settings.llm_timeout_seconds) as client:
-                response = await client.post(
-                    f"{settings.openrouter_base_url}/chat/completions",
-                    headers=headers,
-                    json=payload,
+
+def flatten(messages: List[dict]) -> str:
+    """CLIs take one prompt, so the chat turns are written out as a transcript."""
+    parts = []
+    for m in messages:
+        if m["role"] == "system":
+            parts.append(m["content"])
+        else:
+            parts.append(f"{'Student' if m['role'] == 'user' else 'Tutor'}: {m['content']}")
+    return "\n\n".join(parts)
+
+
+def _error_for_output(provider: str, output: str) -> LLMError:
+    # Never return 401/403: the frontend treats 401 as an expired StudyBuddy login
+    lowered = output.lower()
+    if any(h in lowered for h in _LIMIT_HINTS):
+        return LLMError("Your AI plan has reached its usage limit. Please try again later.",
+                        status.HTTP_429_TOO_MANY_REQUESTS)
+    if any(h in lowered for h in _LOGIN_HINTS):
+        return LLMError(f"{provider} is not logged in. Run `{LOGIN_COMMANDS[provider]}` once in a terminal.")
+    return LLMError("The AI tutor could not process this request. Please try again.")
+
+
+class CliClient:
+    async def complete(self, messages: List[dict], provider: Optional[str] = None,
+                       timeout: Optional[float] = None) -> LLMReply:
+        provider = resolve(provider)
+        with tempfile.TemporaryDirectory(prefix="studybuddy-llm-") as cwd:
+            try:
+                proc = await asyncio.create_subprocess_exec(
+                    *PROVIDERS[provider], cwd=cwd,
+                    stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
                 )
-        except httpx.TimeoutException:
-            logger.warning("OpenRouter request timed out")
-            raise LLMError("The AI tutor took too long to respond. Please try again.")
-        except httpx.HTTPError as e:
-            logger.error(f"OpenRouter request failed: {e}")
-            raise LLMError("The AI tutor is unreachable right now. Please try again.")
+            except OSError as e:
+                logger.error(f"Could not start {provider}: {e}")
+                raise LLMError(f"Could not start {provider}. Is it installed?")
+            try:
+                out, err = await asyncio.wait_for(
+                    proc.communicate(flatten(messages).encode()), timeout or settings.llm_timeout_seconds
+                )
+            except asyncio.TimeoutError:
+                proc.kill()
+                await proc.wait()
+                logger.warning(f"{provider} timed out")
+                # An unauthenticated CLI may wait for an interactive login, which also ends here
+                raise LLMError(f"The AI tutor took too long to respond. Check that {provider} is logged in "
+                               f"(`{LOGIN_COMMANDS[provider]}`), then try again.")
 
-        try:
-            data = response.json()
-        except ValueError:
-            data = {}
+        stdout, stderr = out.decode(errors="replace").strip(), err.decode(errors="replace").strip()
+        if proc.returncode != 0 or not stdout:
+            logger.error(f"{provider} failed (exit {proc.returncode}): {stderr[-500:] or stdout[-500:]}")
+            raise _error_for_output(provider, f"{stderr}\n{stdout}")
+        return LLMReply(content=stdout)
 
-        if response.status_code != 200:
-            raise _error_for_status(response.status_code, str(data.get("error", response.text))[:500])
-
-        # OpenRouter can also report upstream failures inside a 200 body
-        if data.get("error"):
-            error = data["error"]
-            code = error.get("code") if isinstance(error, dict) else None
-            raise _error_for_status(code if isinstance(code, int) else 502, str(error)[:500])
-
-        choices = data.get("choices") or []
-        if not choices:
-            logger.error(f"OpenRouter returned no choices: {str(data)[:500]}")
-            raise LLMError("The AI tutor returned an empty response.", status.HTTP_502_BAD_GATEWAY)
-
-        message = choices[0].get("message") or {}
-        content = message.get("content") or ""
-        if not content.strip():
-            raise LLMError("The AI tutor returned an empty response.", status.HTTP_502_BAD_GATEWAY)
-
-        return LLMReply(content=content, reasoning_details=message.get("reasoning_details"))
-
-    async def complete_json(self, messages: List[dict]) -> dict:
+    async def complete_json(self, messages: List[dict], provider: Optional[str] = None) -> dict:
         """Ask for a JSON object and parse it. Models sometimes wrap JSON in code fences or prose."""
-        reply = await self.complete(messages, timeout=settings.llm_generation_timeout_seconds)
+        reply = await self.complete(messages, provider, timeout=settings.llm_generation_timeout_seconds)
         parsed = parse_json_object(reply.content)
         if parsed is None:
             logger.error(f"LLM returned non-JSON content: {reply.content[:500]}")
@@ -133,4 +146,4 @@ def parse_json_object(text: str) -> Optional[dict]:
     return value if isinstance(value, dict) else None
 
 
-llm_client = OpenRouterClient()
+llm_client = CliClient()
