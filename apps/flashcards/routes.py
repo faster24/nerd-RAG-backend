@@ -1,6 +1,6 @@
 import logging
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from apps.chat.llm import LLMError
 from apps.flashcards.schemas import (
@@ -8,8 +8,11 @@ from apps.flashcards.schemas import (
     FlashcardGenerateRequest,
     FlashcardGenerateResponse,
     FlashcardListResponse,
+    FlashcardReviewRequest,
+    FlashcardReviewResponse,
 )
-from apps.flashcards.service import flashcard_service
+from apps.flashcards.service import FlashcardNotFound, flashcard_service
+from apps.progress.service import progress_service
 from core.middleware import verify_token
 
 logger = logging.getLogger(__name__)
@@ -35,6 +38,8 @@ async def generate_flashcards(
             (payload.goal or "").strip() or None,
             (payload.mode or "").strip() or None,
         )
+        topic = (payload.topic or "").strip() or payload.genre.strip()
+        progress_service.record_manual(user_data["uid"], f"flashcards:{cards[0]['card_id']}", topic, payload.tz)
         return FlashcardGenerateResponse(cards=[Flashcard(**c) for c in cards])
     except LLMError as e:
         raise HTTPException(status_code=e.status_code, detail=e.message)
@@ -55,3 +60,16 @@ async def list_flashcards(
 ):
     cards, total = await flashcard_service.list_cards(user_data["uid"], limit)
     return FlashcardListResponse(cards=[Flashcard(**c) for c in cards], total=total)
+
+
+@router.post(
+    "/{card_id}/review",
+    response_model=FlashcardReviewResponse,
+    summary="Rate a flashcard",
+    description="Record a Know/Again self-rating after revealing the answer. Pays meditation Qi (capped per day).",
+)
+async def review_flashcard(card_id: str, payload: FlashcardReviewRequest, user_data: dict = Depends(verify_token)):
+    try:
+        return FlashcardReviewResponse(**await flashcard_service.review(user_data["uid"], card_id, payload.result, payload.tz))
+    except FlashcardNotFound:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Flashcard not found")

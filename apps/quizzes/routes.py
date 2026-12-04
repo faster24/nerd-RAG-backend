@@ -10,6 +10,7 @@ from apps.quizzes.schemas import (
     QuizGenerateRequest,
     QuizListResponse,
 )
+from apps.progress.service import progress_service
 from apps.quizzes.service import QuizNotFound, quiz_service
 from core.middleware import verify_token
 
@@ -38,6 +39,7 @@ async def generate_quiz(payload: QuizGenerateRequest, user_data: dict = Depends(
             payload.difficulty,
             payload.num_questions,
         )
+        progress_service.record_manual(user_data["uid"], f"quiz:{quiz['id']}", quiz["topic"], payload.tz)
         return QuizDetail(**quiz)
     except LLMError as e:
         raise HTTPException(status_code=e.status_code, detail=e.message)
@@ -68,7 +70,9 @@ async def get_quiz(quiz_id: str, user_data: dict = Depends(verify_token)):
 )
 async def submit_attempt(quiz_id: str, payload: QuizAttemptRequest, user_data: dict = Depends(verify_token)):
     try:
-        return QuizAttemptResponse(**await quiz_service.submit_attempt(quiz_id, user_data["uid"], payload.answers))
+        return QuizAttemptResponse(
+            **await quiz_service.submit_attempt(quiz_id, user_data["uid"], payload.answers, payload.tz)
+        )
     except QuizNotFound:
         raise _quiz_not_found()
 

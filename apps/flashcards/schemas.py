@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import List, Optional
+from typing import List, Literal, Optional
 
 from pydantic import BaseModel, Field
 
@@ -29,6 +29,8 @@ class FlashcardGenerateRequest(BaseModel):
     topic: Optional[str] = Field(default=None, max_length=200)
     goal: Optional[str] = Field(default=None, max_length=500)
     mode: Optional[str] = Field(default=None, max_length=50)
+    # Browser IANA timezone, so daily missions and streaks follow the learner's calendar day
+    tz: Optional[str] = Field(default=None, max_length=64)
 
 
 class FlashcardGenerateResponse(BaseModel):
@@ -38,3 +40,16 @@ class FlashcardGenerateResponse(BaseModel):
 class FlashcardListResponse(BaseModel):
     cards: List[Flashcard]
     total: int
+
+
+class FlashcardReviewRequest(BaseModel):
+    result: Literal["know", "again"]
+    # Browser IANA timezone, so daily missions and streaks follow the learner's calendar day
+    tz: Optional[str] = Field(default=None, max_length=64)
+
+
+class FlashcardReviewResponse(BaseModel):
+    card_id: str
+    result: str
+    review_count: int
+    progress: Optional[dict] = None

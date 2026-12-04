@@ -5,10 +5,11 @@ from datetime import datetime, timezone
 from typing import List, Optional
 
 from fastapi import status
-from pymongo import ASCENDING, DESCENDING
+from pymongo import ASCENDING, DESCENDING, ReturnDocument
 from pymongo.collection import Collection
 
 from apps.chat.llm import LLMError, llm_client, provider_for
+from apps.progress.service import progress_service
 from apps.retrieval.service import retrieval_service
 from core.mongo import get_database
 
@@ -60,6 +61,10 @@ def _card_out(card: dict) -> dict:
     card = {k: v for k, v in card.items() if k != "_id"}
     card["created_at"] = _as_utc(card["created_at"])
     return card
+
+
+class FlashcardNotFound(Exception):
+    pass
 
 
 class FlashcardService:
@@ -132,6 +137,22 @@ class FlashcardService:
 
         self.cards.insert_many(cards)
         return [_card_out(c) for c in cards]
+
+    async def review(self, user_id: str, card_id: str, result: str, tz: Optional[str] = None) -> dict:
+        card = self.cards.find_one_and_update(
+            {"card_id": card_id, "user_id": user_id},
+            {"$set": {"last_result": result, "last_reviewed_at": datetime.now(timezone.utc)}, "$inc": {"review_count": 1}},
+            return_document=ReturnDocument.AFTER,
+        )
+        if not card:
+            # Same error for missing and foreign cards so ids can't be probed
+            raise FlashcardNotFound(card_id)
+        try:
+            progress = progress_service.record_review(user_id, card, result, tz)
+        except Exception as e:
+            logger.error(f"Recording review of {card_id} failed: {e}")
+            progress = None
+        return {"card_id": card_id, "result": result, "review_count": card["review_count"], "progress": progress}
 
     async def list_cards(self, user_id: str, limit: int) -> tuple:
         query = {"user_id": user_id}

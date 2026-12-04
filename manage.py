@@ -14,6 +14,8 @@ from apps.flashcards.routes import router as flashcards_router
 from apps.flashcards.service import flashcard_service
 from apps.quizzes.routes import router as quizzes_router
 from apps.quizzes.service import quiz_service
+from apps.progress.routes import router as progress_router
+from apps.progress.service import progress_service
 import logging
 
 logging.basicConfig(
@@ -35,6 +37,7 @@ async def lifespan(app: FastAPI):
         chat_service.ensure_indexes()
         flashcard_service.ensure_indexes()
         quiz_service.ensure_indexes()
+        progress_service.ensure_indexes()
     except Exception as e:
         logger.error(f"Failed to create database indexes: {e}")
 
@@ -68,6 +71,7 @@ app.include_router(documents_router)
 app.include_router(chat_router)
 app.include_router(flashcards_router)
 app.include_router(quizzes_router)
+app.include_router(progress_router)
 
 
 @app.get("/")

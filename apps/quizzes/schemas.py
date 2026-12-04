@@ -29,6 +29,8 @@ class QuizGenerateRequest(BaseModel):
     subject: Optional[str] = Field(default=None, max_length=100)
     difficulty: Difficulty = "medium"
     num_questions: int = Field(default=5, ge=1, le=20)
+    # Browser IANA timezone, so daily missions and streaks follow the learner's calendar day
+    tz: Optional[str] = Field(default=None, max_length=64)
 
 
 class QuizSummary(BaseModel):
@@ -56,6 +58,8 @@ class QuizListResponse(BaseModel):
 class QuizAttemptRequest(BaseModel):
     # question_id -> selected option id
     answers: Dict[str, str]
+    # Browser IANA timezone, so daily missions and streaks follow the learner's calendar day
+    tz: Optional[str] = Field(default=None, max_length=64)
 
 
 class QuestionResult(BaseModel):
@@ -77,3 +81,5 @@ class QuizAttemptResponse(BaseModel):
     percentage: float
     results: List[QuestionResult]
     created_at: datetime
+    # What this attempt changed in the learner's cultivation (Qi, breakthrough, badges, missions)
+    progress: Optional[dict] = None

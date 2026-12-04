@@ -9,6 +9,7 @@ from pymongo import ASCENDING, DESCENDING
 from pymongo.collection import Collection
 
 from apps.chat.llm import LLMError, llm_client, provider_for
+from apps.progress.service import progress_service
 from apps.retrieval.service import SourceBundle, retrieval_service
 from core.mongo import get_database
 
@@ -128,6 +129,7 @@ class QuizService:
         self.quizzes.create_index([("id", ASCENDING)], unique=True)
         self.quizzes.create_index([("user_id", ASCENDING), ("created_at", DESCENDING)])
         self.attempts.create_index([("quiz_id", ASCENDING), ("created_at", DESCENDING)])
+        self.attempts.create_index([("user_id", ASCENDING), ("created_at", DESCENDING)])
 
     def build_messages(self, topic: str, subject: Optional[str], difficulty: str, count: int, sources: str) -> List[dict]:
         system = QUIZ_SYSTEM_PROMPT.format(
@@ -193,7 +195,7 @@ class QuizService:
     async def get_quiz(self, quiz_id: str, user_id: str) -> dict:
         return _detail_out(self._get_owned_quiz(quiz_id, user_id))
 
-    async def submit_attempt(self, quiz_id: str, user_id: str, answers: Dict[str, str]) -> dict:
+    async def submit_attempt(self, quiz_id: str, user_id: str, answers: Dict[str, str], tz: Optional[str] = None) -> dict:
         quiz = self._get_owned_quiz(quiz_id, user_id)
 
         results = []
@@ -235,6 +237,13 @@ class QuizService:
             },
         )
 
+        try:
+            progress = progress_service.record_duel(user_id, quiz, attempt, tz)
+        except Exception as e:
+            # The attempt is already saved; a game-layer failure must not lose it
+            logger.error(f"Recording duel {attempt['attempt_id']} failed: {e}")
+            progress = None
+
         return {
             "attempt_id": attempt["attempt_id"],
             "quiz_id": quiz_id,
@@ -243,6 +252,7 @@ class QuizService:
             "percentage": percentage,
             "results": results,
             "created_at": attempt["created_at"],
+            "progress": progress,
         }
 
     async def delete_quiz(self, quiz_id: str, user_id: str):
