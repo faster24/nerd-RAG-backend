@@ -40,8 +40,7 @@ Style: {mode_hint}
 Respond with ONLY a JSON object, no prose:
 {{"cards": [{{"question": "...", "answer": "...", "explanation": "...", "concept_tags": ["..."], "sources": ["S1"]}}]}}
 
-Sources:
-{sources}"""
+The sources are in the context block below."""
 
 
 def _as_utc(value: datetime) -> datetime:
@@ -77,7 +76,6 @@ class FlashcardService:
         system = FLASHCARD_SYSTEM_PROMPT.format(
             count=DEFAULT_CARD_COUNT,
             mode_hint=MODE_HINTS.get(mode_key, f"Follow this study mode: {mode}."),
-            sources=sources,
         )
         request = [f"Subject/genre: {genre}"]
         if topic:
@@ -86,6 +84,7 @@ class FlashcardService:
             request.append(f"Learning goal: {goal}")
         return [
             {"role": "system", "content": system},
+            {"role": "context", "content": sources},
             {"role": "user", "content": "\n".join(request)},
         ]
 

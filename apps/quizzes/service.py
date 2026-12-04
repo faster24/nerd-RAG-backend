@@ -36,8 +36,7 @@ Rules:
 Respond with ONLY a JSON object, no prose:
 {{"title": "short quiz title", "questions": [{{"question": "...", "options": ["...", "...", "...", "..."], "correct_option": "A", "explanation": "...", "sources": ["S1"]}}]}}
 
-Sources:
-{sources}"""
+The sources are in the context block below."""
 
 
 class QuizNotFound(Exception):
@@ -135,10 +134,13 @@ class QuizService:
             count=count,
             difficulty=difficulty,
             difficulty_hint=DIFFICULTY_HINTS[difficulty],
-            sources=sources,
         )
         request = f"Topic: {topic}" + (f"\nSubject: {subject}" if subject else "")
-        return [{"role": "system", "content": system}, {"role": "user", "content": request}]
+        return [
+            {"role": "system", "content": system},
+            {"role": "context", "content": sources},
+            {"role": "user", "content": request},
+        ]
 
     async def generate(self, user_id: str, topic: str, subject: Optional[str], difficulty: str, num_questions: int) -> dict:
         query = f"{subject} {topic}" if subject else topic
