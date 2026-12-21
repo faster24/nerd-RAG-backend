@@ -8,6 +8,7 @@ from apps.auth.routes import router as auth_router
 from apps.auth.service import auth_service
 from apps.documents.routes import router as documents_router
 from apps.chat.routes import router as chat_router
+from apps.chat.llm import validate_api_config
 from apps.chat.service import chat_service
 from apps.documents.service import document_service
 from apps.flashcards.routes import router as flashcards_router
@@ -32,6 +33,7 @@ async def lifespan(app: FastAPI):
     logger.info("Starting application...")
     if not settings.jwt_secret_key:
         raise RuntimeError("JWT_SECRET_KEY is not set. Add it to your .env file.")
+    validate_api_config()
 
     try:
         auth_service.ensure_indexes()

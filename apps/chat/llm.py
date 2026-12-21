@@ -6,30 +6,24 @@ import secrets
 import shutil
 import tempfile
 from dataclasses import dataclass
-from typing import List, Optional
+from typing import List, Optional, Tuple
+
+import litellm
 
 from fastapi import status
 
-from core.mongo import get_database
+from apps.usage import service as usage
 from core.settings import settings
 
 logger = logging.getLogger(__name__)
 
-# Fixed argv per provider; the prompt goes on stdin and the cwd is an empty temp dir. Tools, MCP,
-# plugins and web access are switched off so injected text in a document can't make the CLI act.
-# Flag names drift between CLI versions: rerun scripts/injection_canary.py after upgrading one.
-PROVIDERS = {
-    "claude": ["claude", "-p", "--output-format", "text", "--tools", "",
-               "--strict-mcp-config", "--no-session-persistence", "--setting-sources", ""],
-    "codex": ["codex", "exec", "--sandbox", "read-only", "--skip-git-repo-check", "--ephemeral",
-              "--disable", "shell_tool", "--disable", "apps", "--disable", "plugins",
-              "--disable", "multi_agent", "-c", 'web_search="disabled"', "-"],
-    # Headless default mode denies every tool call that needs approval (web fetch, shell, writes);
-    # read-only file tools stay but only see the empty temp workspace.
-    "gemini": ["gemini", "-p", "", "-o", "text", "--approval-mode", "default",
-               "-e", "none", "--allowed-mcp-server-names", "none"],
-}
-LOGIN_COMMANDS = {"claude": "claude auth login", "codex": "codex login", "gemini": "gemini"}
+# Fixed argv; the prompt goes on stdin and the cwd is an empty temp dir. Tools, MCP, plugins and
+# settings are switched off so injected text in a document can't make the CLI act.
+# Flag names drift between CLI versions: rerun scripts/injection_canary.py after upgrading it.
+CLAUDE_ARGV = ["claude", "-p", "--output-format", "text", "--tools", "",
+               "--strict-mcp-config", "--no-session-persistence", "--setting-sources", ""]
+LOGIN_COMMAND = "claude auth login"
+TASKS = ("chat", "flashcards", "quizzes")
 # Word boundaries keep status codes from matching digits inside log timestamps
 _LOGIN_HINTS = re.compile(r"log ?in|log out|sign in|authenticat|unauthorized|\b401\b")
 _LIMIT_HINTS = re.compile(r"usage limit|rate limit|quota|\b429\b")
@@ -45,26 +39,12 @@ class LLMError(Exception):
 @dataclass
 class LLMReply:
     content: str
+    # The ai_usage record for this call; the caller marks it counted once the result is usable
+    usage_id: Optional[str] = None
 
 
-def installed() -> List[str]:
-    return [name for name, argv in PROVIDERS.items() if shutil.which(argv[0])]
-
-
-def resolve(provider: Optional[str]) -> str:
-    available = installed()
-    if provider in available:
-        return provider
-    if not available:
-        raise LLMError("No AI CLI found. Install Claude Code, Codex or Gemini CLI on this machine.")
-    return available[0]
-
-
-def provider_for(user_id: Optional[str]) -> Optional[str]:
-    if not user_id:
-        return None
-    user = get_database()["users"].find_one({"uid": user_id}, {"llm_provider": 1})
-    return (user or {}).get("llm_provider")
+def claude_installed() -> bool:
+    return shutil.which(CLAUDE_ARGV[0]) is not None
 
 
 _TAGS = {"user": "student", "assistant": "tutor", "context": "context"}
@@ -90,52 +70,65 @@ def flatten(messages: List[dict]) -> str:
     return "\n\n".join(parts)
 
 
-def _error_for_output(provider: str, output: str) -> LLMError:
+def api_messages(messages: List[dict]) -> List[dict]:
+    """Real roles for provider APIs. Untrusted text keeps its nonce-tagged blocks, and consecutive
+    same-role turns are merged because some providers require user/assistant to alternate."""
+    n = secrets.token_hex(6)
+    system = "\n\n".join([m["content"] for m in messages if m["role"] == "system"] + [UNTRUSTED_RULE.format(n=n)])
+    out = [{"role": "system", "content": system}]
+    for m in messages:
+        tag = _TAGS.get(m["role"])
+        if not tag:
+            continue
+        role = "assistant" if m["role"] == "assistant" else "user"
+        content = f"<{tag}-{n}>\n{m['content']}\n</{tag}-{n}>"
+        if out[-1]["role"] == role:
+            out[-1]["content"] += "\n\n" + content
+        else:
+            out.append({"role": role, "content": content})
+    return out
+
+
+def _error_for_output(output: str) -> LLMError:
     # Never return 401/403: the frontend treats 401 as an expired StudyBuddy login
     lowered = output.lower()
     # Login first: a logged-out CLI's output can also mention limits, but never the other way round
     if _LOGIN_HINTS.search(lowered):
-        return LLMError(f"{provider} is not logged in. Run `{LOGIN_COMMANDS[provider]}` once in a terminal.")
+        return LLMError(f"Claude Code is not logged in. Run `{LOGIN_COMMAND}` once in a terminal.")
     if _LIMIT_HINTS.search(lowered):
         return LLMError("Your AI plan has reached its usage limit. Please try again later.",
                         status.HTTP_429_TOO_MANY_REQUESTS)
     return LLMError("The AI tutor could not process this request. Please try again.")
 
 
-class CliClient:
-    async def complete(self, messages: List[dict], provider: Optional[str] = None,
+class _BilledError(Exception):
+    """The provider charged for a reply that is unusable: record the cost, then fail."""
+    def __init__(self, meta: dict):
+        self.meta = meta
+
+
+class _GatedClient:
+    """Every AI call goes through here: check the user's limits, call the model, record usage and cost."""
+    mode = ""
+
+    async def _call(self, messages: List[dict], task: str, timeout: float) -> Tuple[str, dict]:
+        raise NotImplementedError
+
+    async def complete(self, messages: List[dict], *, user_id: str, task: str,
                        timeout: Optional[float] = None) -> LLMReply:
-        provider = resolve(provider)
-        with tempfile.TemporaryDirectory(prefix="studybuddy-llm-") as cwd:
-            try:
-                proc = await asyncio.create_subprocess_exec(
-                    *PROVIDERS[provider], cwd=cwd,
-                    stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
-                )
-            except OSError as e:
-                logger.error(f"Could not start {provider}: {e}")
-                raise LLMError(f"Could not start {provider}. Is it installed?")
-            try:
-                out, err = await asyncio.wait_for(
-                    proc.communicate(flatten(messages).encode()), timeout or settings.llm_timeout_seconds
-                )
-            except asyncio.TimeoutError:
-                proc.kill()
-                await proc.wait()
-                logger.warning(f"{provider} timed out")
-                # An unauthenticated CLI may wait for an interactive login, which also ends here
-                raise LLMError(f"The AI tutor took too long to respond. Check that {provider} is logged in "
-                               f"(`{LOGIN_COMMANDS[provider]}`), then try again.")
+        usage.check_allowed(user_id, task)
+        try:
+            content, meta = await self._call(messages, task, timeout or settings.llm_timeout_seconds)
+        except _BilledError as e:
+            usage.record(user_id, task, mode=self.mode, **e.meta)
+            raise LLMError("The AI tutor returned an empty response. Please try again.", status.HTTP_502_BAD_GATEWAY)
+        usage_id = usage.record(user_id, task, mode=self.mode, **meta)
+        return LLMReply(content=content, usage_id=usage_id)
 
-        stdout, stderr = out.decode(errors="replace").strip(), err.decode(errors="replace").strip()
-        if proc.returncode != 0 or not stdout:
-            logger.error(f"{provider} failed (exit {proc.returncode}): {stderr[-500:] or stdout[-500:]}")
-            raise _error_for_output(provider, f"{stderr}\n{stdout}")
-        return LLMReply(content=stdout)
-
-    async def complete_json(self, messages: List[dict], provider: Optional[str] = None) -> dict:
+    async def complete_json(self, messages: List[dict], *, user_id: str, task: str) -> Tuple[dict, LLMReply]:
         """Ask for a JSON object and parse it. Models sometimes wrap JSON in code fences or prose."""
-        reply = await self.complete(messages, provider, timeout=settings.llm_generation_timeout_seconds)
+        reply = await self.complete(messages, user_id=user_id, task=task,
+                                    timeout=settings.llm_generation_timeout_seconds)
         parsed = parse_json_object(reply.content)
         if parsed is None:
             logger.error(f"LLM returned non-JSON content: {reply.content[:500]}")
@@ -143,7 +136,100 @@ class CliClient:
                 "The AI tutor returned an invalid response. Please try again.",
                 status.HTTP_502_BAD_GATEWAY,
             )
-        return parsed
+        return parsed, reply
+
+
+class CliClient(_GatedClient):
+    """Claude Code logged in on this machine, for local testing. Costs nothing, so records $0."""
+    mode = "cli"
+
+    async def _call(self, messages: List[dict], task: str, timeout: float) -> Tuple[str, dict]:
+        if not claude_installed():
+            raise LLMError("Claude Code is not installed on this machine.")
+        with tempfile.TemporaryDirectory(prefix="studybuddy-llm-") as cwd:
+            try:
+                proc = await asyncio.create_subprocess_exec(
+                    *CLAUDE_ARGV, cwd=cwd,
+                    stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+                )
+            except OSError as e:
+                logger.error(f"Could not start claude: {e}")
+                raise LLMError("Could not start Claude Code. Is it installed?")
+            try:
+                out, err = await asyncio.wait_for(proc.communicate(flatten(messages).encode()), timeout)
+            except asyncio.TimeoutError:
+                proc.kill()
+                await proc.wait()
+                logger.warning("claude timed out")
+                # An unauthenticated CLI may wait for an interactive login, which also ends here
+                raise LLMError("The AI tutor took too long to respond. Check that Claude Code is logged in "
+                               f"(`{LOGIN_COMMAND}`), then try again.")
+
+        stdout, stderr = out.decode(errors="replace").strip(), err.decode(errors="replace").strip()
+        if proc.returncode != 0 or not stdout:
+            logger.error(f"claude failed (exit {proc.returncode}): {stderr[-500:] or stdout[-500:]}")
+            raise _error_for_output(f"{stderr}\n{stdout}")
+        return stdout, {"provider": "claude-code", "model": "claude-code"}
+
+
+def model_for(task: str) -> str:
+    return getattr(settings, f"llm_model_{task}")
+
+
+def price_for(model: str) -> Optional[Tuple[float, float]]:
+    """USD per input and output token: config override first, then LiteLLM's price table."""
+    override = settings.llm_price_overrides.get(model)
+    if override:
+        return override["input_per_mtok"] / 1e6, override["output_per_mtok"] / 1e6
+    try:
+        info = litellm.get_model_info(model)
+    except Exception:
+        return None
+    inp, outp = info.get("input_cost_per_token"), info.get("output_cost_per_token")
+    return (inp, outp) if inp is not None and outp is not None else None
+
+
+def validate_api_config() -> None:
+    """In api mode, refuse to start unless every task has a model with a known price, so no call
+    can be recorded at $0 and slip past the spend cap."""
+    if settings.llm_mode != "api":
+        return
+    problems = []
+    for task in TASKS:
+        model = model_for(task)
+        if not model:
+            problems.append(f"LLM_MODEL_{task.upper()} is not set")
+        elif price_for(model) is None:
+            problems.append(f"no price known for {model!r} (add it to LLM_PRICE_OVERRIDES_JSON)")
+    if problems:
+        raise RuntimeError("LLM_MODE=api but: " + "; ".join(problems))
+
+
+class ApiClient(_GatedClient):
+    """Provider APIs through LiteLLM, with the model chosen per task in config."""
+    mode = "api"
+
+    async def _call(self, messages: List[dict], task: str, timeout: float) -> Tuple[str, dict]:
+        model = model_for(task)
+        try:
+            response = await litellm.acompletion(model=model, messages=api_messages(messages), timeout=timeout)
+        except litellm.Timeout:
+            raise LLMError("The AI tutor took too long to respond. Please try again.")
+        except Exception as e:
+            # Auth, quota and outage errors are the operator's problem; never 401/403 to the student
+            logger.error(f"{model} call failed: {type(e).__name__}: {str(e)[:500]}")
+            raise LLMError("The AI tutor is unavailable right now. Please try again later.")
+
+        content = (response.choices[0].message.content or "").strip()
+        in_tok = getattr(response.usage, "prompt_tokens", 0) or 0
+        out_tok = getattr(response.usage, "completion_tokens", 0) or 0
+        in_price, out_price = price_for(model) or (0.0, 0.0)
+        meta = {"provider": model.split("/", 1)[0], "model": model, "input_tokens": in_tok,
+                "output_tokens": out_tok, "cost_usd": in_tok * in_price + out_tok * out_price}
+        if not content:
+            # Billed even though empty: record the cost before failing
+            raise _BilledError(meta)
+        return content, meta
 
 
 def parse_json_object(text: str) -> Optional[dict]:
@@ -167,4 +253,4 @@ def parse_json_object(text: str) -> Optional[dict]:
     return value if isinstance(value, dict) else None
 
 
-llm_client = CliClient()
+llm_client: _GatedClient = ApiClient() if settings.llm_mode == "api" else CliClient()

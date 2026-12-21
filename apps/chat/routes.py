@@ -1,12 +1,11 @@
-from typing import Literal, Optional
+from typing import Optional
 
-from pydantic import BaseModel
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from apps.chat.llm import PROVIDERS, LLMError, installed, llm_client, provider_for, resolve
+from apps.chat.llm import LLMError, claude_installed, llm_client
+from core.auth_dependencies import require_admin
+from core.settings import settings
 from apps.chat.schemas import (
-    ChatRequest,
-    ChatResponse,
     ChatSessionCreateRequest,
     ChatSessionResponse,
     ChatSessionListResponse,
@@ -25,18 +24,6 @@ router = APIRouter(prefix="/api/v1/chat", tags=["Chat"])
 
 def _session_not_found() -> HTTPException:
     return HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Chat session not found")
-
-
-@router.post("", response_model=ChatResponse)
-async def chat(request: ChatRequest):
-    try:
-        answer, sources = await chat_service.get_chat_response(request.message, request.history)
-        return ChatResponse(answer=answer, sources=sources)
-    except LLMError as e:
-        raise HTTPException(status_code=e.status_code, detail=e.message)
-    except Exception as e:
-        logger.error(f"Error in chat endpoint: {e}")
-        raise HTTPException(status_code=500, detail="Failed to generate a response")
 
 
 @router.post(
@@ -126,27 +113,16 @@ async def send_session_message(
         raise HTTPException(status_code=500, detail="Failed to generate a response")
 
 
-class ProviderTestRequest(BaseModel):
-    provider: Literal["claude", "codex", "gemini"]
+@router.get("/llm/providers", summary="Show the AI mode and whether Claude Code is installed (admin)")
+async def list_providers(user_data: dict = Depends(require_admin)):
+    return {"mode": settings.llm_mode, "claude_installed": claude_installed()}
 
 
-@router.get("/llm/providers", summary="List AI CLIs installed on this machine")
-async def list_providers(user_data: dict = Depends(verify_token)):
-    available = installed()
-    try:
-        active = resolve(provider_for(user_data["uid"]))
-    except LLMError:
-        active = None
-    return {"providers": [{"id": p, "installed": p in available} for p in PROVIDERS], "active": active}
-
-
-@router.post("/llm/test", summary="Send a tiny prompt to check an AI CLI is logged in")
-async def test_provider(payload: ProviderTestRequest, user_data: dict = Depends(verify_token)):
-    if payload.provider not in installed():
-        return {"ok": False, "message": f"{payload.provider} is not installed on this machine."}
+@router.post("/llm/test", summary="Send a tiny prompt to check the AI is reachable (admin)")
+async def test_provider(user_data: dict = Depends(require_admin)):
     try:
         reply = await llm_client.complete(
-            [{"role": "user", "content": "Reply with exactly: OK"}], payload.provider, timeout=60
+            [{"role": "user", "content": "Reply with exactly: OK"}], user_id=user_data["uid"], task="chat", timeout=60
         )
     except LLMError as e:
         return {"ok": False, "message": e.message}

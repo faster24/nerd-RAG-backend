@@ -8,7 +8,7 @@ from fastapi import status
 from pymongo import ASCENDING, DESCENDING
 from pymongo.collection import Collection
 
-from apps.chat.llm import LLMError, llm_client, provider_for
+from apps.chat.llm import LLMError, llm_client
 from apps.chat.schemas import ChatSource
 from apps.documents.service import document_service
 from apps.retrieval.service import format_question_context, retrieval_service
@@ -158,13 +158,8 @@ class ChatService:
             ))
 
         llm_messages = self.build_messages(message, "\n\n".join(context_parts), history)
-        reply = await llm_client.complete(llm_messages, provider_for(user_id))
+        reply = await llm_client.complete(llm_messages, user_id=user_id, task="chat")
         return reply, sources
-
-    async def get_chat_response(self, message: str, history: List[dict] = None) -> Tuple[str, List[ChatSource]]:
-        """Stateless chat: history comes from the request instead of a stored session."""
-        reply, sources = await self.generate(message, history)
-        return reply.content, sources
 
     async def create_session(self, user_id: str, title: Optional[str] = None, message: Optional[str] = None) -> dict:
         now = datetime.now(timezone.utc)

@@ -8,7 +8,7 @@ from fastapi import status
 from pymongo import ASCENDING, DESCENDING, ReturnDocument
 from pymongo.collection import Collection
 
-from apps.chat.llm import LLMError, llm_client, provider_for
+from apps.chat.llm import LLMError, llm_client
 from apps.progress.service import progress_service
 from apps.retrieval.service import retrieval_service
 from core.mongo import get_database
@@ -103,8 +103,8 @@ class FlashcardService:
     ) -> List[dict]:
         query = " ".join(part for part in (genre, topic, goal) if part)
         bundle = await retrieval_service.gather_sources(user_id, query)
-        result = await llm_client.complete_json(
-            self.build_messages(genre, topic, goal, mode, bundle.prompt_text), provider_for(user_id)
+        result, reply = await llm_client.complete_json(
+            self.build_messages(genre, topic, goal, mode, bundle.prompt_text), user_id=user_id, task="flashcards"
         )
 
         now = datetime.now(timezone.utc)

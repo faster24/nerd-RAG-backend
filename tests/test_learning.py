@@ -136,7 +136,7 @@ def test_normalize_question_rejects_bad_shapes(raw):
 # --- Quizzes ---------------------------------------------------------------------
 
 def _generate_quiz(num_questions=3):
-    with patch("apps.chat.llm.llm_client.complete_json", AsyncMock(return_value=QUIZ_JSON)):
+    with patch("apps.chat.llm.llm_client.complete_json", AsyncMock(return_value=(QUIZ_JSON, LLMReply(content="", usage_id=None)))):
         return client.post("/api/v1/quizzes/generate", json={
             "topic": "Acids and bases", "subject": "Chemistry", "difficulty": "easy", "num_questions": num_questions,
         })
@@ -317,13 +317,6 @@ def test_follow_up_retrieval_includes_previous_question(test_db, as_user, chat_r
     query = notes.call_args.args[1]
     assert "Explain the Atbash cipher question" in query and "Can you show the steps?" in query
     assert questions.call_args.args[0] == query
-
-
-def test_stateless_chat_does_not_search_user_notes(chat_retrieval):
-    notes, questions, _complete = chat_retrieval
-    assert client.post("/api/v1/chat", json={"message": "What is pH?"}).status_code == 200
-    notes.assert_not_called()
-    questions.assert_called_once()
 
 
 @pytest.mark.asyncio

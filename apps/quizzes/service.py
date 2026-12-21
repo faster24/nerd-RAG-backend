@@ -8,7 +8,7 @@ from fastapi import status
 from pymongo import ASCENDING, DESCENDING
 from pymongo.collection import Collection
 
-from apps.chat.llm import LLMError, llm_client, provider_for
+from apps.chat.llm import LLMError, llm_client
 from apps.progress.service import progress_service
 from apps.retrieval.service import SourceBundle, retrieval_service
 from core.mongo import get_database
@@ -147,8 +147,8 @@ class QuizService:
     async def generate(self, user_id: str, topic: str, subject: Optional[str], difficulty: str, num_questions: int) -> dict:
         query = f"{subject} {topic}" if subject else topic
         bundle = await retrieval_service.gather_sources(user_id, query)
-        result = await llm_client.complete_json(
-            self.build_messages(topic, subject, difficulty, num_questions, bundle.prompt_text), provider_for(user_id)
+        result, reply = await llm_client.complete_json(
+            self.build_messages(topic, subject, difficulty, num_questions, bundle.prompt_text), user_id=user_id, task="quizzes"
         )
 
         questions = []

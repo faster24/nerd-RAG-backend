@@ -8,7 +8,7 @@ from langchain_core.documents import Document
 from pymongo import MongoClient
 from pymongo.errors import PyMongoError
 
-from apps.chat.llm import PROVIDERS, UNTRUSTED_RULE, CliClient, LLMError, LLMReply, flatten
+from apps.chat.llm import CLAUDE_ARGV, UNTRUSTED_RULE, CliClient, LLMError, LLMReply, api_messages, flatten
 from apps.chat.service import chat_service
 from core.middleware import verify_token
 from core.settings import settings
@@ -53,17 +53,20 @@ class FakeProc:
         return self.returncode
 
 
-def _cli(proc, installed=("claude", "codex", "gemini")):
-    """Pretend `installed` CLIs are on PATH and every subprocess is `proc`."""
+def _cli(proc, installed=True):
+    """Pretend Claude Code is (or isn't) on PATH and every subprocess is `proc`."""
     calls = []
 
     async def fake_exec(*argv, **kwargs):
         calls.append({"argv": argv, **kwargs})
         return proc
 
-    which = patch("apps.chat.llm.shutil.which", lambda name: f"/bin/{name}" if name in installed else None)
+    which = patch("apps.chat.llm.shutil.which", lambda name: f"/bin/{name}" if installed else None)
     spawn = patch("apps.chat.llm.asyncio.create_subprocess_exec", fake_exec)
     return which, spawn, calls
+
+
+HI = [{"role": "user", "content": "hi"}]
 
 
 @pytest.mark.asyncio
@@ -71,12 +74,13 @@ async def test_cli_sends_flattened_prompt_on_stdin_in_empty_dir():
     proc = FakeProc(stdout=b"pH 7\n")
     which, spawn, calls = _cli(proc)
     with which, spawn:
-        reply = await CliClient().complete(
-            [{"role": "system", "content": "Be a tutor."}, {"role": "user", "content": "neutral pH?"}], "codex"
+        content, meta = await CliClient()._call(
+            [{"role": "system", "content": "Be a tutor."}, {"role": "user", "content": "neutral pH?"}], "chat", 60
         )
 
-    assert reply.content == "pH 7"
-    assert calls[0]["argv"] == tuple(PROVIDERS["codex"])
+    assert content == "pH 7"
+    assert meta == {"provider": "claude-code", "model": "claude-code"}
+    assert calls[0]["argv"] == tuple(CLAUDE_ARGV)
     assert "studybuddy-llm-" in calls[0]["cwd"]
     prompt = proc.stdin_seen.decode()
     assert prompt.startswith("Be a tutor.\n\n")
@@ -84,35 +88,26 @@ async def test_cli_sends_flattened_prompt_on_stdin_in_empty_dir():
 
 
 @pytest.mark.asyncio
-async def test_cli_falls_back_to_first_installed_provider():
-    which, spawn, calls = _cli(FakeProc(stdout=b"ok"), installed=("gemini",))
-    with which, spawn:
-        await CliClient().complete([{"role": "user", "content": "hi"}], "claude")
-        await CliClient().complete([{"role": "user", "content": "hi"}], "not-a-cli")
-    assert [c["argv"][0] for c in calls] == ["gemini", "gemini"]
-
-
-@pytest.mark.asyncio
-async def test_cli_none_installed_is_503_without_spawning():
-    which, spawn, calls = _cli(FakeProc(), installed=())
+async def test_cli_not_installed_is_503_without_spawning():
+    which, spawn, calls = _cli(FakeProc(), installed=False)
     with which, spawn, pytest.raises(LLMError) as exc:
-        await CliClient().complete([{"role": "user", "content": "hi"}])
+        await CliClient()._call(HI, "chat", 60)
     assert exc.value.status_code == 503
     assert calls == []
 
 
 @pytest.mark.parametrize("stderr,expected_status,expected_text", [
-    (b"ERROR: Your access token could not be refreshed. Please log out and sign in again.", 503, "codex login"),
+    (b"Invalid API key. Please run /login", 503, "claude auth login"),
     (b"You've hit your usage limit.", 429, "usage limit"),
     (b"segfault", 503, "could not process"),
-    # Real codex output: digits in the timestamp must not read as HTTP 429
-    (b"2026-12-04T07:51:04.294291Z ERROR codex: Your access token could not be refreshed. Please log out.", 503, "codex login"),
+    # Digits in a log timestamp must not read as HTTP 429
+    (b"2026-12-04T07:51:04.294291Z ERROR: not logged in. Please log in.", 503, "claude auth login"),
 ])
 @pytest.mark.asyncio
 async def test_cli_errors_map_to_friendly_messages(stderr, expected_status, expected_text):
     which, spawn, _ = _cli(FakeProc(stderr=stderr, returncode=1))
     with which, spawn, pytest.raises(LLMError) as exc:
-        await CliClient().complete([{"role": "user", "content": "hi"}], "codex")
+        await CliClient()._call(HI, "chat", 60)
     assert exc.value.status_code == expected_status  # never 401: the frontend would log the user out
     assert expected_text in exc.value.message
 
@@ -121,7 +116,7 @@ async def test_cli_errors_map_to_friendly_messages(stderr, expected_status, expe
 async def test_cli_empty_output_is_an_error():
     which, spawn, _ = _cli(FakeProc(stdout=b"  \n"))
     with which, spawn, pytest.raises(LLMError):
-        await CliClient().complete([{"role": "user", "content": "hi"}], "claude")
+        await CliClient()._call(HI, "chat", 60)
 
 
 @pytest.mark.asyncio
@@ -129,18 +124,41 @@ async def test_cli_timeout_kills_process():
     proc = FakeProc(hang=True)
     which, spawn, _ = _cli(proc)
     with which, spawn, pytest.raises(LLMError) as exc:
-        await CliClient().complete([{"role": "user", "content": "hi"}], "gemini", timeout=0.05)
+        await CliClient()._call(HI, "chat", 0.05)
     assert proc.killed
     assert exc.value.status_code == 503
-    assert "gemini" in exc.value.message
+    assert "logged in" in exc.value.message
 
 
 @pytest.mark.asyncio
 async def test_complete_json_parses_and_uses_generation_timeout():
     client_ = CliClient()
-    with patch.object(client_, "complete", AsyncMock(return_value=LLMReply(content='```json\n{"ok": true}\n```'))) as complete:
-        assert await client_.complete_json([{"role": "user", "content": "hi"}], "claude") == {"ok": True}
+    raw = LLMReply(content='```json\n{"ok": true}\n```', usage_id="u")
+    with patch.object(client_, "complete", AsyncMock(return_value=raw)) as complete:
+        parsed, reply = await client_.complete_json(HI, user_id="u1", task="quizzes")
+    assert parsed == {"ok": True} and reply is raw
     assert complete.call_args.kwargs["timeout"] == settings.llm_generation_timeout_seconds
+
+
+def test_api_messages_use_real_roles_and_keep_untrusted_tags():
+    out = api_messages([
+        {"role": "system", "content": "RULES"},
+        {"role": "context", "content": "doc text"},
+        {"role": "assistant", "content": "earlier"},
+        {"role": "user", "content": "question"},
+        {"role": "tool", "content": "leak"},
+    ])
+    n = re.search(r"<context-([0-9a-f]{12})>", out[1]["content"]).group(1)
+    assert out[0] == {"role": "system", "content": "RULES\n\n" + UNTRUSTED_RULE.format(n=n)}
+    assert [m["role"] for m in out] == ["system", "user", "assistant", "user"]
+    assert out[3]["content"] == f"<student-{n}>\nquestion\n</student-{n}>"
+    assert all("leak" not in m["content"] for m in out)
+
+
+def test_api_messages_merge_consecutive_user_turns():
+    out = api_messages([{"role": "context", "content": "ctx"}, {"role": "user", "content": "q"}])
+    assert [m["role"] for m in out] == ["system", "user"]
+    assert "ctx" in out[1]["content"] and "q" in out[1]["content"]
 
 
 # --- Message building ----------------------------------------------------------
@@ -347,7 +365,3 @@ def test_message_pagination(chat_db, as_user, fake_llm):
     assert page2["next_cursor"] is None
 
 
-def test_stateless_chat_endpoint(fake_llm):
-    response = client.post("/api/v1/chat", json={"message": "What is neutral pH?"})
-    assert response.status_code == 200
-    assert response.json()["answer"] == "The pH is 7."
