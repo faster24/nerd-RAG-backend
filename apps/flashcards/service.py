@@ -9,6 +9,7 @@ from pymongo import ASCENDING, DESCENDING, ReturnDocument
 from pymongo.collection import Collection
 
 from apps.chat.llm import LLMError, llm_client
+from apps.usage import service as usage
 from apps.progress.service import progress_service
 from apps.retrieval.service import retrieval_service
 from core.mongo import get_database
@@ -136,6 +137,7 @@ class FlashcardService:
             raise LLMError("The AI tutor couldn't create flashcards. Please try again.", status.HTTP_502_BAD_GATEWAY)
 
         self.cards.insert_many(cards)
+        usage.mark_counted(reply.usage_id)
         return [_card_out(c) for c in cards]
 
     async def review(self, user_id: str, card_id: str, result: str, tz: Optional[str] = None) -> dict:

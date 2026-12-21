@@ -9,6 +9,7 @@ from pymongo import ASCENDING, DESCENDING
 from pymongo.collection import Collection
 
 from apps.chat.llm import LLMError, llm_client
+from apps.usage import service as usage
 from apps.chat.schemas import ChatSource
 from apps.documents.service import document_service
 from apps.retrieval.service import format_question_context, retrieval_service
@@ -261,6 +262,7 @@ class ChatService:
             "created_at": answered_at,
         }
         self.messages.insert_many([user_message, assistant_message])
+        usage.mark_counted(reply.usage_id)
 
         updates = {"updated_at": answered_at}
         if session["title"] == DEFAULT_SESSION_TITLE:

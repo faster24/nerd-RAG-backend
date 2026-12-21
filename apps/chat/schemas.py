@@ -41,6 +41,8 @@ class ChatSessionListResponse(BaseModel):
 
 class ChatMessageCreateRequest(BaseModel):
     content: str = Field(min_length=1, max_length=8000)
+    # Browser IANA timezone: stored once on the user, so daily limits follow their calendar day
+    tz: Optional[str] = Field(default=None, max_length=64)
 
 
 class ChatMessageResponse(BaseModel):

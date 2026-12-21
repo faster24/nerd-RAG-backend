@@ -3,6 +3,7 @@ import logging
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from apps.chat.llm import LLMError
+from apps.usage import service as usage
 from apps.flashcards.schemas import (
     Flashcard,
     FlashcardGenerateRequest,
@@ -31,6 +32,7 @@ async def generate_flashcards(
     user_data: dict = Depends(verify_token),
 ):
     try:
+        usage.remember_timezone(user_data["uid"], payload.tz)
         cards = await flashcard_service.generate(
             user_data["uid"],
             payload.genre.strip(),

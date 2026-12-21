@@ -9,6 +9,7 @@ from pymongo import ASCENDING, DESCENDING
 from pymongo.collection import Collection
 
 from apps.chat.llm import LLMError, llm_client
+from apps.usage import service as usage
 from apps.progress.service import progress_service
 from apps.retrieval.service import SourceBundle, retrieval_service
 from core.mongo import get_database
@@ -178,6 +179,7 @@ class QuizService:
             "created_at": datetime.now(timezone.utc),
         }
         self.quizzes.insert_one(quiz)
+        usage.mark_counted(reply.usage_id)
         return _detail_out(quiz)
 
     def _get_owned_quiz(self, quiz_id: str, user_id: str) -> dict:

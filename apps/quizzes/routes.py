@@ -3,6 +3,7 @@ import logging
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from apps.chat.llm import LLMError
+from apps.usage import service as usage
 from apps.quizzes.schemas import (
     QuizAttemptRequest,
     QuizAttemptResponse,
@@ -32,6 +33,7 @@ def _quiz_not_found() -> HTTPException:
 )
 async def generate_quiz(payload: QuizGenerateRequest, user_data: dict = Depends(verify_token)):
     try:
+        usage.remember_timezone(user_data["uid"], payload.tz)
         quiz = await quiz_service.generate(
             user_data["uid"],
             payload.topic.strip(),

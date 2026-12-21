@@ -18,6 +18,7 @@ from apps.quizzes.service import quiz_service
 from apps.progress.routes import router as progress_router
 from apps.progress.service import progress_service
 from apps.usage import service as usage_service
+from apps.usage.routes import router as usage_router
 import logging
 
 logging.basicConfig(
@@ -76,6 +77,7 @@ app.include_router(chat_router)
 app.include_router(flashcards_router)
 app.include_router(quizzes_router)
 app.include_router(progress_router)
+app.include_router(usage_router)
 
 
 @app.get("/")

@@ -14,6 +14,7 @@ from apps.chat.schemas import (
     ChatMessageListResponse,
 )
 from apps.chat.service import ChatSessionNotFound, chat_service
+from apps.usage import service as usage
 from core.middleware import verify_token
 import logging
 
@@ -102,6 +103,7 @@ async def send_session_message(
     user_data: dict = Depends(verify_token),
 ):
     try:
+        usage.remember_timezone(user_data["uid"], payload.tz)
         message = await chat_service.send_message(session_id, user_data["uid"], payload.content)
         return ChatMessageResponse(**message)
     except ChatSessionNotFound:

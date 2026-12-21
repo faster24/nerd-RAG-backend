@@ -22,7 +22,6 @@ class User(BaseModel):
     created_at: str
     last_sign_in_at: str | None = None
     role: str | None = None
-    llm_provider: str | None = None
 
     @classmethod
     def from_document(cls, user: dict):
@@ -36,5 +35,4 @@ class User(BaseModel):
             created_at=_to_iso(user["created_at"]),
             last_sign_in_at=_to_iso(user.get("last_sign_in_at")),
             role=user.get("role"),
-            llm_provider=user.get("llm_provider"),
         )

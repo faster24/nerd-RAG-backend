@@ -1,5 +1,5 @@
 from pydantic import BaseModel, EmailStr, field_validator, ConfigDict
-from typing import Literal, Optional
+from typing import Optional
 
 
 class UserCreate(BaseModel):
@@ -47,7 +47,6 @@ class UserResponse(BaseModel):
     provider_id: str
     created_at: str
     role: Optional[str] = None
-    llm_provider: Optional[str] = None
 
     model_config = ConfigDict(
         json_schema_extra={
@@ -161,7 +160,6 @@ class MessageResponse(BaseModel):
 
 class UpdateProfileRequest(BaseModel):
     display_name: Optional[str] = None
-    llm_provider: Optional[Literal["claude", "codex", "gemini"]] = None
 
     @field_validator("display_name")
     @classmethod
