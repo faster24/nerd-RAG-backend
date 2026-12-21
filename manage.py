@@ -16,6 +16,7 @@ from apps.quizzes.routes import router as quizzes_router
 from apps.quizzes.service import quiz_service
 from apps.progress.routes import router as progress_router
 from apps.progress.service import progress_service
+from apps.usage import service as usage_service
 import logging
 
 logging.basicConfig(
@@ -38,6 +39,7 @@ async def lifespan(app: FastAPI):
         flashcard_service.ensure_indexes()
         quiz_service.ensure_indexes()
         progress_service.ensure_indexes()
+        usage_service.ensure_indexes()
     except Exception as e:
         logger.error(f"Failed to create database indexes: {e}")
 
