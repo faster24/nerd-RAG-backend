@@ -29,6 +29,7 @@ def test_db():
         "apps.progress.service.get_database",
         "apps.usage.service.get_database",
         "apps.invites.service.get_database",
+        "apps.admin.routes.get_database",
     ]
     patches = [patch(t, lambda: db) for t in targets]
     for p in patches:

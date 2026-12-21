@@ -20,6 +20,7 @@ from apps.progress.service import progress_service
 from apps.usage import service as usage_service
 from apps.invites import service as invite_service
 from apps.usage.routes import router as usage_router
+from apps.admin.routes import router as admin_router
 import logging
 
 logging.basicConfig(
@@ -80,6 +81,7 @@ app.include_router(flashcards_router)
 app.include_router(quizzes_router)
 app.include_router(progress_router)
 app.include_router(usage_router)
+app.include_router(admin_router)
 
 
 @app.get("/")

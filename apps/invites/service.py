@@ -48,6 +48,7 @@ def create(max_uses: int, created_by: str, code: Optional[str] = None,
         "expires_at": expires_at, "disabled": False,
         "created_at": datetime.now(timezone.utc), "created_by": created_by,
     }
+    ensure_indexes()  # idempotent; creating codes is rare, and the unique index is what stops duplicates
     try:
         _codes().insert_one(doc)
     except DuplicateKeyError:
