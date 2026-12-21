@@ -71,4 +71,7 @@ def test_usage_today_endpoint(test_db, as_user):
     usage.record("user_a", "chat", mode="cli", counted=True)
     data = client.get("/api/v1/usage/today").json()
     assert data["chat"] == {"used": 1, "limit": 50}
-    assert set(data) == {"chat", "flashcards", "quizzes", "upload"}
+    assert set(data) == {"unlimited", "chat", "flashcards", "quizzes", "upload"}
+    assert data["unlimited"] is False
+    as_user("user_a", role="admin")
+    assert client.get("/api/v1/usage/today").json()["unlimited"] is True
