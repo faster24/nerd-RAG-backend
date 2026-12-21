@@ -18,6 +18,7 @@ from apps.quizzes.service import quiz_service
 from apps.progress.routes import router as progress_router
 from apps.progress.service import progress_service
 from apps.usage import service as usage_service
+from apps.invites import service as invite_service
 from apps.usage.routes import router as usage_router
 import logging
 
@@ -43,6 +44,7 @@ async def lifespan(app: FastAPI):
         quiz_service.ensure_indexes()
         progress_service.ensure_indexes()
         usage_service.ensure_indexes()
+        invite_service.ensure_indexes()
     except Exception as e:
         logger.error(f"Failed to create database indexes: {e}")
 

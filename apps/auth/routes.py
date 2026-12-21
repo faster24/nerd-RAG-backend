@@ -4,8 +4,9 @@ from fastapi import APIRouter, HTTPException, status, Request, Depends
 
 from apps.auth.service import AuthError, auth_service
 from apps.users.models import User
+from apps.invites import service as invites
 from apps.users.schemas import (
-    UserCreate,
+    RegisterRequest,
     UserLogin,
     LoginResponse,
     RefreshTokenRequest,
@@ -37,15 +38,21 @@ def _login_response(user: dict) -> LoginResponse:
     response_model=LoginResponse,
     status_code=status.HTTP_201_CREATED,
     summary="Register a new user",
-    description="Create a new user account with email and password. Returns user data and authentication tokens.",
+    description="Create a new user account with email, password and a beta invite code. Returns user data and authentication tokens.",
 )
-async def register(user_data: UserCreate):
+async def register(user_data: RegisterRequest):
     try:
-        user = await auth_service.register_user(user_data)
+        code = invites.redeem(user_data.invite_code)
+    except invites.InviteError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=e.message)
+    try:
+        user = await auth_service.register_user(user_data, invite_code=code)
         return _login_response(user)
     except AuthError as e:
+        invites.release(code)
         raise HTTPException(status_code=e.status_code, detail=e.message)
     except Exception as e:
+        invites.release(code)
         logger.error(f"Registration failed: {str(e)}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,

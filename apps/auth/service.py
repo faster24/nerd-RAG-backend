@@ -56,7 +56,7 @@ class AuthService:
             "token_type": "Bearer",
         }
 
-    async def register_user(self, user_data: UserCreate) -> dict:
+    async def register_user(self, user_data: UserCreate, invite_code: Optional[str] = None) -> dict:
         email = user_data.email.lower()
         if self.users.find_one({"email": email}):
             raise AuthError("An account with this email already exists.")
@@ -72,6 +72,7 @@ class AuthService:
             "role": Role.STUDENT.value,
             "token_version": 0,
             "disabled": False,
+            "invite_code": invite_code,
             "created_at": now,
             "last_sign_in_at": now,
         }
