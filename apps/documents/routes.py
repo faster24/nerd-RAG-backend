@@ -17,7 +17,10 @@ from apps.documents.schemas import (
     QuestionUploadResponse,
 )
 from core.middleware import verify_token
+from core.auth_dependencies import require_admin
 from core.settings import settings
+from apps.chat.llm import LLMError
+from apps.usage import service as usage
 import logging
 
 logger = logging.getLogger(__name__)
@@ -34,26 +37,59 @@ class ChunkingConfig(BaseModel):
     chunk_overlap: Optional[int] = settings.chunk_overlap
 
 
+_READ_CHUNK = 1024 * 1024
+
+
+async def read_limited(file: UploadFile) -> bytes:
+    """Read in chunks and stop as soon as the file passes the size limit, so an oversized
+    upload is never loaded into memory whole."""
+    parts, size = [], 0
+    while chunk := await file.read(_READ_CHUNK):
+        size += len(chunk)
+        if not validate_file_size(size):
+            raise HTTPException(
+                status_code=413,  # constant name differs across Starlette versions
+                detail=f"File size exceeds maximum allowed size of {settings.max_file_size_mb}MB"
+            )
+        parts.append(chunk)
+    return b"".join(parts)
+
+
+def check_upload_allowed(user_id: str, role: Optional[str]) -> None:
+    """Disabled accounts, the stored-documents cap and the daily upload limit (admins skip the limits)."""
+    try:
+        usage.check_allowed(user_id, "upload")
+    except LLMError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.message)
+    if role != "admin" and document_service.count_user_documents(user_id) >= settings.max_documents_per_user:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"You can keep up to {settings.max_documents_per_user} documents. Delete one to upload another.",
+        )
+
+
+def _chunking_for(user_data: dict, chunk_size: int, chunk_overlap: int) -> Optional[ChunkingConfig]:
+    # Only admins may tune chunking; tiny chunks from anyone else would mean a flood of embeddings
+    if user_data.get("role") != "admin":
+        return None
+    return ChunkingConfig(chunk_size=chunk_size, chunk_overlap=chunk_overlap)
+
+
 async def process_document(
     user_id: str,
     file: UploadFile,
-    config: Optional[ChunkingConfig] = None
+    config: Optional[ChunkingConfig] = None,
+    role: Optional[str] = None,
 ) -> DocumentResponse:
-    file_content = await file.read()
-    file_size = len(file_content)
-
     if not file.filename:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Filename is required"
         )
 
-    is_valid_size = validate_file_size(file_size)
-    if not is_valid_size:
-        raise HTTPException(
-            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-            detail=f"File size exceeds maximum allowed size of {settings.max_file_size_mb}MB"
-        )
+    check_upload_allowed(user_id, role)
+    file_content = await read_limited(file)
+    file_size = len(file_content)
 
     is_valid_type, file_type = validate_file_type(file.filename)
     if not is_valid_type or not file_type:
@@ -102,6 +138,7 @@ async def process_document(
             DocumentStatus.COMPLETED,
             chunks_count=len(chunks)
         )
+        usage.record(user_id, "upload", mode="upload", counted=True)
         
         final_metadata = await document_service.get_document(metadata.id)
         
@@ -153,10 +190,7 @@ async def upload_document(
     user_data: dict = Depends(verify_token)
 ):
     user_id = user_data["uid"]
-    
-    config = ChunkingConfig(chunk_size=chunk_size, chunk_overlap=chunk_overlap)
-    
-    return await process_document(user_id, file, config)
+    return await process_document(user_id, file, _chunking_for(user_data, chunk_size, chunk_overlap), user_data.get("role"))
 
 
 @router.post(
@@ -172,14 +206,14 @@ async def upload_documents_batch(
     user_data: dict = Depends(verify_token)
 ):
     user_id = user_data["uid"]
-    config = ChunkingConfig(chunk_size=chunk_size, chunk_overlap=chunk_overlap)
+    config = _chunking_for(user_data, chunk_size, chunk_overlap)
     
     successful = []
     failed = []
     
     for file in files:
         try:
-            result = await process_document(user_id, file, config)
+            result = await process_document(user_id, file, config, user_data.get("role"))
             successful.append(result)
         except HTTPException as e:
             failed.append(UploadError(filename=file.filename or "unknown", error=e.detail))
@@ -342,11 +376,12 @@ async def health_check():
     "/questions/upload",
     response_model=QuestionUploadResponse,
     summary="Upload questions from JSON",
-    description="Upload a JSON file containing a list of questions to be embedded and inserted into the questions collection."
+    description="Upload a JSON file containing a list of questions to be embedded and inserted into the shared questions collection. Admin only."
 )
 async def upload_questions_json(
     file: UploadFile = File(...),
-    user_data: dict = Depends(verify_token)
+    # Admin only: the bank is shared by every user's chat and quizzes
+    user_data: dict = Depends(require_admin)
 ):
     if not file.filename.endswith(".json"):
         raise HTTPException(

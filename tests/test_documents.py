@@ -24,7 +24,9 @@ client = TestClient(app)
 @pytest.fixture(autouse=True)
 def override_auth_dependency():
     app.dependency_overrides[verify_token] = lambda: {"uid": "test_user"}
-    yield
+    # Upload limits are covered in test_upload_limits.py; keep these tests off the real database
+    with patch("apps.documents.routes.check_upload_allowed"), patch("apps.documents.routes.usage.record"):
+        yield
     app.dependency_overrides = {}
 
 
@@ -296,8 +298,8 @@ class TestAPIEndpoints:
 
     def test_upload_document_file_too_large(self):
 
-        # Create a file larger than 50MB
-        large_content = b"X" * (60 * 1024 * 1024)  # 60MB
+        # Larger than the 20MB limit
+        large_content = b"X" * (25 * 1024 * 1024)
         response = client.post(
             "/api/v1/documents/upload",
             files={"file": ("large.pdf", io.BytesIO(large_content), "application/pdf")},
