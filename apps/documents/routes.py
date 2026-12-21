@@ -52,7 +52,7 @@ async def process_document(
     if not is_valid_size:
         raise HTTPException(
             status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-            detail=f"File size exceeds maximum allowed size of 50MB"
+            detail=f"File size exceeds maximum allowed size of {settings.max_file_size_mb}MB"
         )
 
     is_valid_type, file_type = validate_file_type(file.filename)

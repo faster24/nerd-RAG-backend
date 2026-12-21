@@ -1,7 +1,8 @@
 from pydantic_settings import BaseSettings
 from pydantic import ConfigDict
 
-from typing import List
+import json
+from typing import Dict, List, Literal
 import os
 
 
@@ -45,7 +46,25 @@ class Settings(BaseSettings):
     llm_generation_timeout_seconds: float = 150
     chat_history_limit: int = 10
 
-    max_file_size_mb: int = 50
+    # cli: Claude Code logged in on this machine (local testing). api: provider APIs via LiteLLM.
+    llm_mode: Literal["cli", "api"] = "cli"
+    # LiteLLM model strings per task, e.g. "<provider>/<model>". Required in api mode.
+    llm_model_chat: str = ""
+    llm_model_flashcards: str = ""
+    llm_model_quizzes: str = ""
+    # Optional USD prices per million tokens for models LiteLLM can't price:
+    # {"<model>": {"input_per_mtok": 1.0, "output_per_mtok": 5.0}}
+    llm_price_overrides_json: str = ""
+
+    # Pauses AI for everyone once today's (UTC) spend reaches it
+    ai_daily_spend_cap_usd: float = 5.0
+    limit_chat_per_day: int = 50
+    limit_flashcards_per_day: int = 5
+    limit_quizzes_per_day: int = 5
+
+    max_file_size_mb: int = 20
+    max_documents_per_user: int = 50
+    max_uploads_per_day: int = 10
     allowed_file_types_str: str = "pdf,txt,md"
 
     model_config = ConfigDict(
@@ -61,6 +80,10 @@ class Settings(BaseSettings):
     @property
     def allowed_file_types(self) -> List[str]:
         return [ftype.strip() for ftype in self.allowed_file_types_str.split(",") if ftype.strip()]
+
+    @property
+    def llm_price_overrides(self) -> Dict[str, Dict[str, float]]:
+        return json.loads(self.llm_price_overrides_json) if self.llm_price_overrides_json.strip() else {}
 
     @property
     def max_file_size_bytes(self) -> int:
