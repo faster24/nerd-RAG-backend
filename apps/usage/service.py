@@ -90,3 +90,31 @@ def is_paused() -> bool:
 
 def set_paused(paused: bool) -> None:
     get_database()["ai_settings"].update_one({"_id": "global"}, {"$set": {"paused": paused}}, upsert=True)
+
+
+def limit_for(task: str) -> int:
+    from core.settings import settings
+    return {"chat": settings.limit_chat_per_day, "flashcards": settings.limit_flashcards_per_day,
+            "quizzes": settings.limit_quizzes_per_day, "upload": settings.max_uploads_per_day}[task]
+
+
+_TASK_NOUNS = {"chat": "tutor messages", "flashcards": "flashcard sets", "quizzes": "quizzes", "upload": "uploads"}
+
+
+def check_allowed(user_id: str, task: str, now: Optional[datetime] = None) -> None:
+    """Raise LLMError if this user may not run `task` now. Pause and cap apply to everyone; limits skip admins."""
+    from fastapi import status
+    from apps.chat.llm import LLMError  # local import: llm.py imports this module
+    from core.settings import settings
+
+    user = get_database()["users"].find_one({"uid": user_id}, {"disabled": 1, "role": 1}) or {}
+    if user.get("disabled"):
+        raise LLMError("This account has been disabled.", status.HTTP_503_SERVICE_UNAVAILABLE)
+    if task != "upload" and (is_paused() or spend_today_utc(now) >= settings.ai_daily_spend_cap_usd):
+        raise LLMError("AI features are paused right now. Please try again later.")
+    if user.get("role") == "admin":
+        return
+    limit = limit_for(task)
+    if used_today(user_id, task, now) >= limit:
+        raise LLMError(f"You've used all {limit} {_TASK_NOUNS[task]} for today. Your limit resets at midnight.",
+                       status.HTTP_429_TOO_MANY_REQUESTS)

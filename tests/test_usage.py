@@ -55,3 +55,57 @@ def test_pause_switch(test_db):
     assert usage.is_paused() is True
     usage.set_paused(False)
     assert usage.is_paused() is False
+
+
+# --- Limit gate -------------------------------------------------------------------
+
+import pytest
+
+from apps.chat.llm import LLMError
+
+
+def _fill(uid, task, n):
+    for _ in range(n):
+        usage.record(uid, task, mode="cli", counted=True, now=NOON_UTC)
+
+
+def test_student_blocked_at_limit_with_429(test_db, monkeypatch):
+    monkeypatch.setattr("core.settings.settings.limit_chat_per_day", 2)
+    _user(test_db, role="student")
+    _fill("u1", "chat", 1)
+    usage.check_allowed("u1", "chat", NOON_UTC)
+    _fill("u1", "chat", 1)
+    with pytest.raises(LLMError) as e:
+        usage.check_allowed("u1", "chat", NOON_UTC)
+    assert e.value.status_code == 429 and "resets at midnight" in e.value.message
+
+
+def test_teacher_gets_student_limits_admin_skips(test_db, monkeypatch):
+    monkeypatch.setattr("core.settings.settings.limit_quizzes_per_day", 1)
+    _user(test_db, "t1", role="teacher")
+    _user(test_db, "a1", role="admin")
+    _fill("t1", "quizzes", 1)
+    _fill("a1", "quizzes", 5)
+    with pytest.raises(LLMError):
+        usage.check_allowed("t1", "quizzes", NOON_UTC)
+    usage.check_allowed("a1", "quizzes", NOON_UTC)
+
+
+def test_pause_and_cap_stop_everyone_including_admin(test_db, monkeypatch):
+    monkeypatch.setattr("core.settings.settings.ai_daily_spend_cap_usd", 1.0)
+    _user(test_db, "a1", role="admin")
+    usage.set_paused(True)
+    with pytest.raises(LLMError) as e:
+        usage.check_allowed("a1", "chat", NOON_UTC)
+    assert e.value.status_code == 503
+    usage.set_paused(False)
+    usage.check_allowed("a1", "chat", NOON_UTC)
+    usage.record("a1", "chat", mode="api", cost_usd=1.0, now=NOON_UTC)
+    with pytest.raises(LLMError):
+        usage.check_allowed("a1", "chat", NOON_UTC)
+
+
+def test_disabled_user_refused(test_db):
+    _user(test_db, disabled=True, role="admin")
+    with pytest.raises(LLMError):
+        usage.check_allowed("u1", "chat", NOON_UTC)
