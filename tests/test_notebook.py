@@ -122,8 +122,9 @@ def test_search_reads_body_text_literally_and_skips_trash(nb):
 def test_plain_text_puts_blocks_on_lines_and_includes_math():
     doc = {"type": "doc", "content": [
         {"type": "paragraph", "content": [{"type": "text", "text": "Energy "}, {"type": "inlineMath", "attrs": {"latex": "E=mc^2"}}]},
-        {"type": "paragraph"}, {"type": "heading", "content": [{"type": "text", "text": "Next"}]}]}
-    assert notebook.plain_text(doc) == "Energy E=mc^2\nNext"
+        {"type": "paragraph"}, {"type": "heading", "content": [{"type": "text", "text": "Next"}]},
+        {"type": "sourceNote", "attrs": {"sources": [{"label": "Cells.pdf, p. 2"}, "junk", {"label": "B.pdf"}]}}]}
+    assert notebook.plain_text(doc) == "Energy E=mc^2\nNext\nCells.pdf, p. 2, B.pdf"
 
 
 def test_deeply_nested_lists_survive_and_absurd_nesting_is_refused(nb):

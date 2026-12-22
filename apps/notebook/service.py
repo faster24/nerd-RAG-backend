@@ -75,9 +75,12 @@ def plain_text(content: dict) -> str:
             raise NotebookError("This page has too many levels of nesting to save.")
         if node.get("type") not in _INLINE:
             parts.append("\n")
-        text = node.get("text") or (node.get("attrs") or {}).get("latex")
+        attrs = node.get("attrs") if isinstance(node.get("attrs"), dict) else {}
+        text = node.get("text") or attrs.get("latex")
         if isinstance(text, str):
             parts.append(text)
+        if node.get("type") == "sourceNote" and isinstance(attrs.get("sources"), list):
+            parts.append(", ".join(str(s.get("label") or "") for s in attrs["sources"] if isinstance(s, dict)))
         stack.extend((child, depth + 1) for child in reversed(node.get("content") or []))
     return re.sub(r"\s*\n\s*", "\n", "".join(parts)).strip()
 
