@@ -1,4 +1,4 @@
-"""Personal subject workspaces: each groups a student's documents, chats, cards, quizzes and plans."""
+"""Personal subject workspaces: each groups a student's documents, chats, cards, quizzes, plans and notebook pages."""
 import uuid
 from datetime import datetime, timezone
 from typing import List, Optional
@@ -42,7 +42,8 @@ def _content_collections():
     db = get_database()
     # Messages and attempts belong to a session or quiz, so they follow it
     return [document_service.db.metadata, document_service.collection,
-            db["chat_sessions"], db["flashcards"], db["quizzes"], db["exam_plans"]]
+            db["chat_sessions"], db["flashcards"], db["quizzes"], db["exam_plans"],
+            db["notebook_pages"]]
 
 
 def adopt_existing(user_id: str, workspace_id: str) -> None:
@@ -159,3 +160,4 @@ def _delete_contents(user_id: str, workspace_id: str) -> None:
     db["quizzes"].delete_many(scope)
     db["flashcards"].delete_many(scope)
     db["exam_plans"].delete_many(scope)
+    db["notebook_pages"].delete_many(scope)
