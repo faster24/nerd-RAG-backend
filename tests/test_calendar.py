@@ -284,6 +284,7 @@ def test_reminders(cal):
     add(cal, reminders=[0, 1440], repeat={"freq": "daily", "count": 3})  # 02:30 UTC
     add(cal, title="Trip", all_day=True, start="2026-12-23", end="2026-12-25", reminders=[1440, 5])
     add(cal, title="Silent")
+    cal["db"]["calendar_events"].update_many({}, {"$set": {"updated_at": datetime(2026, 12, 1)}})
 
     def due(low, high):
         r = client.get(f"{C}/reminders", params={"from": low, "to": high})
@@ -293,4 +294,6 @@ def test_reminders(cal):
     assert due("2026-12-20T02:29:00Z", "2026-12-20T02:30:00Z") == [("20T02:30", "Biology", "21")]
     assert due("2026-12-20T02:30:00Z", "2026-12-21T02:29:00Z") == []
     assert sorted(due("2026-12-22T02:00:00Z", "2026-12-22T03:00:00Z")) == [("22T02:30", "Biology", "22"), ("22T02:30", "Biology", "23"), ("22T02:30", "Trip", "23")]
+    cal["db"]["calendar_events"].update_many({}, {"$set": {"updated_at": datetime(2026, 12, 22, 2, 31)}})
+    assert due("2026-12-22T02:00:00Z", "2026-12-22T03:00:00Z") == []  # saved after the reminder's time
     assert client.get(f"{C}/reminders", params={"from": "2026-12-01T00:00:00Z", "to": "2026-12-20T00:00:00Z"}).status_code == 400

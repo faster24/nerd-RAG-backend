@@ -357,9 +357,11 @@ def reminders(user_id: str, since: datetime, until: datetime) -> List[dict]:
     for event, day in _between(user_id, since.date() - timedelta(days=1), until.date() + timedelta(days=2), {"reminders": {"$ne": []}}):
         shown = _out(event, day)
         base = _utc(f"{shown['day']}T{ALL_DAY_REMINDER_HOUR:02}:00", event["timezone"]) if event["all_day"] else datetime.fromisoformat(shown["starts_at"])
+        saved = event["updated_at"].replace(tzinfo=timezone.utc)
         for minutes in event["reminders"]:
             at = base - timedelta(minutes=minutes)
-            if since < at <= until:
+            # A time that had already passed when the event was saved wasn't missed
+            if since < at <= until and at > saved:
                 out.append({"key": f"{event['id']}:{shown['day']}:{minutes}:{at.isoformat()}", "at": at.isoformat(), "title": event["title"],
                             "location": event["location"], "all_day": event["all_day"], "starts_at": shown["starts_at"], "day": shown["day"]})
     return sorted(out, key=lambda r: r["at"])
