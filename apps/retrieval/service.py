@@ -61,6 +61,25 @@ class SourceBundle:
         return resolved
 
 
+MATERIAL_QUERY_CHARS = 600  # of the text searched for; the search model reads little more than this
+
+
+def material(items: str, sources: str, notes: str = "", previous: str = "") -> Tuple[str, List[dict]]:
+    """The context blocks for a generated set, and what the system prompt has to add when there are several.
+
+    They are named there by position, because a heading inside a block could be faked by its text.
+    """
+    blocks = []
+    if notes:
+        blocks.append((f"The student's own notes. All {items} must be about what these notes cover", notes))
+    if previous:
+        blocks.append((f"An earlier version. Cover the same material with new {items}: don't repeat or reword these", previous))
+    blocks.append(("The numbered sources", sources))
+    order = "\n".join(f"{i}. {name}." for i, (name, _) in enumerate(blocks, 1))
+    note = f"\n\nThere are {len(blocks)} context blocks, in this order:\n{order}" if len(blocks) > 1 else ""
+    return note, [{"role": "context", "content": text} for _, text in blocks]
+
+
 class RetrievalService:
     def __init__(self):
         self.questions_store = MongoDBAtlasVectorSearch(

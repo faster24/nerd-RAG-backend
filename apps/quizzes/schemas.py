@@ -33,7 +33,13 @@ class QuizGenerateRequest(BaseModel):
     subject: Optional[str] = Field(default=None, max_length=100)
     difficulty: Difficulty = "medium"
     num_questions: int = Field(default=5, ge=1, le=20)
+    # Notebook text the questions must be about
+    text: str = Field(default="", max_length=8000)
     # Browser IANA timezone, so daily missions and streaks follow the learner's calendar day
+    tz: Optional[str] = Field(default=None, max_length=64)
+
+
+class QuizAnotherRequest(BaseModel):
     tz: Optional[str] = Field(default=None, max_length=64)
 
 

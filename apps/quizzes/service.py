@@ -12,7 +12,7 @@ from apps.chat.llm import LLMError, llm_client, preferences
 from apps.flashcards.service import flashcard_service
 from apps.usage import service as usage
 from apps.progress.service import progress_service
-from apps.retrieval.service import SourceBundle, retrieval_service
+from apps.retrieval.service import MATERIAL_QUERY_CHARS, SourceBundle, material, retrieval_service
 from apps.workspaces import service as workspaces
 from core.mongo import get_database
 
@@ -135,27 +135,29 @@ class QuizService:
         self.attempts.create_index([("user_id", ASCENDING), ("created_at", DESCENDING)])
 
     def build_messages(self, topic: str, subject: Optional[str], difficulty: str, count: int, sources: str,
-                       instructions: str = "") -> List[dict]:
+                       instructions: str = "", notes: str = "", previous: str = "") -> List[dict]:
+        blocks_note, blocks = material("questions", sources, notes, previous)
         system = QUIZ_SYSTEM_PROMPT.format(
             count=count,
             difficulty=difficulty,
             difficulty_hint=DIFFICULTY_HINTS[difficulty],
-        )
+        ) + blocks_note
         request = f"Topic: {topic}" + (f"\nSubject: {subject}" if subject else "")
         return [
             {"role": "system", "content": system},
             *preferences(instructions),
-            {"role": "context", "content": sources},
+            *blocks,
             {"role": "user", "content": request},
         ]
 
     async def generate(self, user_id: str, topic: str, subject: Optional[str], difficulty: str, num_questions: int,
-                       *, workspace_id: str) -> dict:
-        query = f"{subject} {topic}" if subject else topic
+                       *, workspace_id: str, notes: str = "", previous: str = "") -> dict:
+        """`notes` is page text to ask about; `previous` is an earlier quiz whose questions shouldn't come back."""
+        query = " ".join(part for part in (subject, topic, (notes or previous)[:MATERIAL_QUERY_CHARS]) if part)
         bundle = await retrieval_service.gather_sources(user_id, query, workspace_id=workspace_id)
         result, reply = await llm_client.complete_json(
             self.build_messages(topic, subject, difficulty, num_questions, bundle.prompt_text,
-                                workspaces.instructions_for(user_id, workspace_id)),
+                                workspaces.instructions_for(user_id, workspace_id), notes, previous),
             user_id=user_id, task="quizzes"
         )
 
@@ -189,6 +191,16 @@ class QuizService:
         self.quizzes.insert_one(quiz)
         usage.mark_counted(reply.usage_id)
         return _detail_out(quiz)
+
+    async def another(self, user_id: str, quiz_id: str) -> dict:
+        """A new quiz on the same material. The old one is left as it is."""
+        old = self._get_owned_quiz(quiz_id, user_id)
+
+        def answer(q):
+            return next(o["text"] for o in q["options"] if o["id"] == q["correct_option_id"])
+        previous = "\n\n".join(f"Question: {q['question']}\nAnswer: {answer(q)}\n{q['explanation']}".strip() for q in old["questions"])
+        return await self.generate(user_id, old["topic"], old.get("subject"), old["difficulty"], len(old["questions"]),
+                                   workspace_id=old["workspace_id"], previous=previous)
 
     def _get_owned_quiz(self, quiz_id: str, user_id: str) -> dict:
         quiz = self.quizzes.find_one({"id": quiz_id, "user_id": user_id})

@@ -35,7 +35,14 @@ class FlashcardGenerateRequest(BaseModel):
     topic: Optional[str] = Field(default=None, max_length=200)
     goal: Optional[str] = Field(default=None, max_length=500)
     mode: Optional[str] = Field(default=None, max_length=50)
+    # Notebook text the cards must be about
+    text: str = Field(default="", max_length=8000)
     # Browser IANA timezone, so daily missions and streaks follow the learner's calendar day
+    tz: Optional[str] = Field(default=None, max_length=64)
+
+
+class FlashcardAnotherRequest(BaseModel):
+    card_ids: List[str] = Field(min_length=1, max_length=12)
     tz: Optional[str] = Field(default=None, max_length=64)
 
 

@@ -12,7 +12,7 @@ from apps.chat.llm import LLMError, llm_client, preferences
 from apps.flashcards.schedule import next_review
 from apps.usage import service as usage
 from apps.progress.service import progress_service
-from apps.retrieval.service import SourceBundle, retrieval_service
+from apps.retrieval.service import MATERIAL_QUERY_CHARS, SourceBundle, material, retrieval_service
 from apps.workspaces import service as workspaces
 from core.mongo import get_database
 
@@ -84,12 +84,13 @@ class FlashcardService:
                                 partialFilterExpression={"source_question": {"$exists": True}})
 
     def build_messages(self, genre: str, topic: Optional[str], goal: Optional[str], mode: Optional[str], sources: str,
-                       instructions: str = "") -> List[dict]:
+                       instructions: str = "", notes: str = "", previous: str = "") -> List[dict]:
+        blocks_note, blocks = material("cards", sources, notes, previous)
         mode_key = (mode or "adaptive").strip().lower()
         system = FLASHCARD_SYSTEM_PROMPT.format(
             count=DEFAULT_CARD_COUNT,
             mode_hint=MODE_HINTS.get(mode_key, f"Follow this study mode: {mode}."),
-        )
+        ) + blocks_note
         request = [f"Subject/genre: {genre}"]
         if topic:
             request.append(f"Topic: {topic}")
@@ -98,7 +99,7 @@ class FlashcardService:
         return [
             {"role": "system", "content": system},
             *preferences(instructions),
-            {"role": "context", "content": sources},
+            *blocks,
             {"role": "user", "content": "\n".join(request)},
         ]
 
@@ -113,13 +114,19 @@ class FlashcardService:
         extra: Optional[dict] = None,
         *,
         workspace_id: str,
+        notes: str = "",
+        previous: str = "",
     ) -> List[dict]:
-        """`bundle` replaces retrieval with given sources (the exam plan's daily share); `extra` is stored on each card."""
+        """`bundle` replaces retrieval with given sources (the exam plan's daily share); `extra` is stored on each card.
+
+        `notes` is page text the cards must be about; `previous` is an earlier set that shouldn't come back.
+        """
         if bundle is None:
-            query = " ".join(part for part in (genre, topic, goal) if part)
+            query = " ".join(part for part in (genre, topic, goal, (notes or previous)[:MATERIAL_QUERY_CHARS]) if part)
             bundle = await retrieval_service.gather_sources(user_id, query, workspace_id=workspace_id)
         result, reply = await llm_client.complete_json(
-            self.build_messages(genre, topic, goal, mode, bundle.prompt_text, workspaces.instructions_for(user_id, workspace_id)),
+            self.build_messages(genre, topic, goal, mode, bundle.prompt_text, workspaces.instructions_for(user_id, workspace_id),
+                                notes, previous),
             user_id=user_id, task="flashcards"
         )
 
@@ -160,6 +167,19 @@ class FlashcardService:
         self.cards.insert_many(cards)
         usage.mark_counted(reply.usage_id)
         return [_card_out(c) for c in cards]
+
+    def cards_by_id(self, user_id: str, card_ids: List[str]) -> List[dict]:
+        """This user's cards in the order asked. Missing and foreign ones are left out alike, so ids can't be probed."""
+        found = {c["card_id"]: _card_out(c) for c in self.cards.find({"user_id": user_id, "card_id": {"$in": card_ids}})}
+        return [found[i] for i in card_ids if i in found]
+
+    async def another(self, user_id: str, card_ids: List[str]) -> List[dict]:
+        """A new set on the same material. The old cards are left as they are."""
+        old = self.cards_by_id(user_id, card_ids)
+        if not old:
+            raise FlashcardNotFound(card_ids)
+        previous = "\n\n".join(f"Question: {c['question']}\nAnswer: {c['answer']}\n{c['explanation']}".strip() for c in old)
+        return await self.generate(user_id, old[0]["genre"], old[0].get("topic"), workspace_id=old[0]["workspace_id"], previous=previous)
 
     async def review(self, user_id: str, card_id: str, result: str, tz: Optional[str] = None) -> dict:
         current = self.cards.find_one({"card_id": card_id, "user_id": user_id}, {"step": 1, "cap_day": 1})
