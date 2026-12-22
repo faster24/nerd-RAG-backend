@@ -11,7 +11,7 @@ from bson import ObjectId
 
 from core.mongo import get_database
 
-TASKS = ("chat", "flashcards", "quizzes", "upload")
+TASKS = ("chat", "flashcards", "quizzes", "notebook", "upload")
 
 
 def _usage():
@@ -95,10 +95,12 @@ def set_paused(paused: bool) -> None:
 def limit_for(task: str) -> int:
     from core.settings import settings
     return {"chat": settings.limit_chat_per_day, "flashcards": settings.limit_flashcards_per_day,
-            "quizzes": settings.limit_quizzes_per_day, "upload": settings.max_uploads_per_day}[task]
+            "quizzes": settings.limit_quizzes_per_day, "notebook": settings.limit_notebook_per_day,
+            "upload": settings.max_uploads_per_day}[task]
 
 
-_TASK_NOUNS = {"chat": "tutor messages", "flashcards": "flashcard sets", "quizzes": "quizzes", "upload": "uploads"}
+_TASK_NOUNS = {"chat": "tutor messages", "flashcards": "flashcard sets", "quizzes": "quizzes",
+               "notebook": "notebook AI requests", "upload": "uploads"}
 
 
 def check_allowed(user_id: str, task: str, now: Optional[datetime] = None) -> None:

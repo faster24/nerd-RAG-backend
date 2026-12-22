@@ -219,3 +219,4 @@ def delete_forever(user_id: str, page_id: str) -> None:
     if not _owned(user_id, page_id).get("deleted_at"):
         raise NotebookError("Move the page to Trash before deleting it permanently.", status.HTTP_409_CONFLICT)
     _pages().delete_one({"id": page_id, "user_id": user_id, "deleted_at": {"$ne": None}})
+    get_database()["notebook_threads"].delete_many({"user_id": user_id, "page_id": page_id})

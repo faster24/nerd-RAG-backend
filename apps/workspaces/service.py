@@ -43,7 +43,7 @@ def _content_collections():
     # Messages and attempts belong to a session or quiz, so they follow it
     return [document_service.db.metadata, document_service.collection,
             db["chat_sessions"], db["flashcards"], db["quizzes"], db["exam_plans"],
-            db["notebook_pages"], db["notebook_favorites"]]
+            db["notebook_pages"], db["notebook_favorites"], db["notebook_threads"]]
 
 
 def adopt_existing(user_id: str, workspace_id: str) -> None:
@@ -162,3 +162,4 @@ def _delete_contents(user_id: str, workspace_id: str) -> None:
     db["exam_plans"].delete_many(scope)
     db["notebook_pages"].delete_many(scope)
     db["notebook_favorites"].delete_many(scope)
+    db["notebook_threads"].delete_many(scope)

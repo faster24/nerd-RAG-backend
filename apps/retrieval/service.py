@@ -102,7 +102,7 @@ class RetrievalService:
             chunks = []
 
         try:
-            questions = await self.search_questions(query, k=question_k)
+            questions = await self.search_questions(query, k=question_k) if question_k else []
         except Exception as e:
             logger.warning(f"Question bank search failed: {e}")
             questions = []

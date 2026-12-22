@@ -162,13 +162,14 @@ def test_delete_removes_everything_in_the_workspace_but_usage(ws_db):
         ws_db["exam_plans"].insert_one({"id": f"p{tag}", **own})
         ws_db["notebook_pages"].insert_one({"id": f"n{tag}", **own})
         ws_db["notebook_favorites"].insert_one({"id": f"f{tag}", "source_key": tag, **own})
+        ws_db["notebook_threads"].insert_one({"id": f"t{tag}", **own})
     ws_db["ai_usage"].insert_one({"user_id": "user_a", "task": "chat"})
     with patch.object(document_service, "collection", ws_db["documents"]):
         client.patch(f"{W}/{gone}", json={"archived": True})
         assert client.delete(f"{W}/{gone}").status_code == 200
     for name in ("metadata", "documents", "chat_sessions", "chat_messages", "quizzes", "quiz_attempts",
                  "flashcards", "exam_plans", "notebook_pages",
-                 "notebook_favorites"):
+                 "notebook_favorites", "notebook_threads"):
         assert ws_db[name].count_documents({}) == 1, name  # only the kept workspace's record
     assert ws_db["ai_usage"].count_documents({}) == 1
 

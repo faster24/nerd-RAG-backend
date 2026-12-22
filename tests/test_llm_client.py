@@ -18,7 +18,7 @@ def _response(content="hello", prompt=1000, completion=500):
 
 @pytest.fixture
 def api_settings(monkeypatch):
-    for task in ("chat", "flashcards", "quizzes"):
+    for task in ("chat", "flashcards", "quizzes", "notebook"):
         monkeypatch.setattr(f"core.settings.settings.llm_model_{task}", "acme/small")
     monkeypatch.setattr("core.settings.settings.llm_price_overrides_json", PRICES)
 

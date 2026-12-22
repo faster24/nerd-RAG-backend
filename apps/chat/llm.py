@@ -23,7 +23,7 @@ logger = logging.getLogger(__name__)
 CLAUDE_ARGV = ["claude", "-p", "--output-format", "text", "--tools", "",
                "--strict-mcp-config", "--no-session-persistence", "--setting-sources", ""]
 LOGIN_COMMAND = "claude auth login"
-TASKS = ("chat", "flashcards", "quizzes")
+TASKS = ("chat", "flashcards", "quizzes", "notebook")
 # Word boundaries keep status codes from matching digits inside log timestamps
 _LOGIN_HINTS = re.compile(r"log ?in|log out|sign in|authenticat|unauthorized|\b401\b")
 _LIMIT_HINTS = re.compile(r"usage limit|rate limit|quota|\b429\b")

@@ -52,6 +52,7 @@ class Settings(BaseSettings):
     llm_model_chat: str = ""
     llm_model_flashcards: str = ""
     llm_model_quizzes: str = ""
+    llm_model_notebook: str = ""
     # Optional USD prices per million tokens for models LiteLLM can't price:
     # {"<model>": {"input_per_mtok": 1.0, "output_per_mtok": 5.0}}
     llm_price_overrides_json: str = ""
@@ -61,6 +62,7 @@ class Settings(BaseSettings):
     limit_chat_per_day: int = 50
     limit_flashcards_per_day: int = 5
     limit_quizzes_per_day: int = 5
+    limit_notebook_per_day: int = 30
 
     max_file_size_mb: int = 20
     max_documents_per_user: int = 50
