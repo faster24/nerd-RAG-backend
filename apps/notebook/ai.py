@@ -44,10 +44,12 @@ SUGGESTIONS = {
     "translate": ("Translate this into {language}.", "Translate all of it and add nothing."),
 }
 REPLIES = {
-    "explain": ("Explain this.", "Explain the idea and the reasoning behind it, briefly."),
+    "explain": ("Explain this.", "Explain the idea and the reasoning behind it in one or two short paragraphs, "
+                "under 120 words in all. No headings, summary or extra background."),
     "example": ("Give an example of this.", "Give one or two concrete worked examples."),
-    "quiz": ("Quiz me on this.", "Quiz the student. First ask three short questions, numbered, without the answers. When the "
-             "student answers, mark each one, explain any mistake briefly, and offer no new questions unless asked."),
+    "quiz": ("Quiz me on this.", "Quiz the student. First ask three short questions, numbered, without the answers. Each "
+             "asks one thing only, in one sentence, with no second part. When the student answers, mark each "
+             "one, explain any mistake briefly, and offer no new questions unless asked."),
     "ask": (None, "Answer the student's question about the text."),
     "write": (None, "Write what the student asks for, ready to go into their notes: only that text, with no introduction."),
 }
