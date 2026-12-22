@@ -31,17 +31,19 @@ def get_embeddings() -> HuggingFaceEmbeddings:
 
 
 
-def extract_text_from_pdf(file_content: bytes) -> str:
+def extract_pdf_pages(file_content: bytes) -> List[str]:
+    """Text of each page, in order, so chunks can cite their page."""
     try:
         import io
         pdf_reader = PdfReader(io.BytesIO(file_content))
-        text = ""
-        for page in pdf_reader.pages:
-            text += page.extract_text() + "\n"
-        return text.strip()
+        return [(page.extract_text() or "").strip() for page in pdf_reader.pages]
     except Exception as e:
         logger.error(f"Error extracting text from PDF: {e}")
         raise ValueError(f"Failed to extract text from PDF: {str(e)}")
+
+
+def extract_text_from_pdf(file_content: bytes) -> str:
+    return "\n".join(extract_pdf_pages(file_content)).strip()
 
 
 def extract_text_from_markdown(file_content: bytes) -> str:
@@ -256,22 +258,26 @@ class DocumentService:
         
         return documents
     
-    async def save_chunks(self, doc_id: str, user_id: str, chunks: List[str], embeddings: List[List[float]]):
+    async def save_chunks(self, doc_id: str, user_id: str, chunks: List[str], embeddings: List[List[float]],
+                          pages: Optional[List[Optional[int]]] = None):
         # LangChain stores metadata fields at the top level of each chunk record, next to text/embedding.
         # user_id is a filter field on the vector index so retrieval can be scoped to one user.
         documents = [
             Document(
                 page_content=chunk,
-                metadata={"document_id": doc_id, "user_id": user_id, "chunk_index": i}
+                metadata={"document_id": doc_id, "user_id": user_id, "chunk_index": i,
+                          # PDF page (1-based) for citations; None for text and Markdown
+                          "page": pages[i] if pages else None}
             )
             for i, chunk in enumerate(chunks)
         ]
         
         self.vector_store.add_documents(documents)
     
-    async def get_document_chunks(self, doc_id: str) -> List[DocumentChunk]:
+    async def get_document_chunks(self, doc_id: str, with_embeddings: bool = True) -> List[DocumentChunk]:
         # Retrieve chunks from MongoDB collection
-        cursor = self.collection.find({"document_id": doc_id}).sort("chunk_index", 1)
+        projection = None if with_embeddings else {"embedding": 0}
+        cursor = self.collection.find({"document_id": doc_id}, projection).sort("chunk_index", 1)
         chunks = []
         
         for data in cursor:
@@ -279,6 +285,7 @@ class DocumentService:
                 document_id=doc_id,
                 chunk_index=data["chunk_index"],
                 content=data["text"],
+                page=data.get("page"),
                 embedding=data.get("embedding")
             ))
         

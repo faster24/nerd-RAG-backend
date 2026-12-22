@@ -57,6 +57,7 @@ class DocumentChunk(BaseModel):
     document_id: str
     chunk_index: int
     content: str
+    page: Optional[int] = None
     embedding: Optional[List[float]] = None
 
 

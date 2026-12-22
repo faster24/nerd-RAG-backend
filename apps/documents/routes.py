@@ -3,7 +3,7 @@ from fastapi.responses import JSONResponse
 from typing import List, Optional
 from pydantic import BaseModel
 from apps.documents.service import document_service
-from apps.documents.service import validate_file_size, validate_file_type, extract_text, chunk_text, embed_texts
+from apps.documents.service import validate_file_size, validate_file_type, extract_text, extract_pdf_pages, chunk_text, embed_texts
 from apps.documents.schemas import (
     DocumentResponse,
     DocumentListResponse,
@@ -13,6 +13,7 @@ from apps.documents.schemas import (
     UploadError,
     HealthCheckResponse,
     DocumentStatus,
+    DocumentType,
     Question,
     QuestionUploadResponse,
 )
@@ -117,19 +118,23 @@ async def process_document(
             DocumentStatus.PROCESSING
         )
         
-        text = extract_text(file_content, file_type)
-        if not text.strip():
+        # PDFs are chunked page by page so every chunk can cite its page; chunks never span pages
+        if file_type == DocumentType.PDF:
+            pages = list(enumerate(extract_pdf_pages(file_content), 1))
+        else:
+            pages = [(None, extract_text(file_content, file_type))]
+        if not any(text.strip() for _, text in pages):
             raise EmptyDocumentError()
-        
-        chunks = chunk_text(
-            text,
-            chunk_size=chunk_size,
-            chunk_overlap=chunk_overlap
-        )
-        
+
+        chunks, chunk_pages = [], []
+        for page_number, text in pages:
+            for chunk in chunk_text(text, chunk_size=chunk_size, chunk_overlap=chunk_overlap):
+                chunks.append(chunk)
+                chunk_pages.append(page_number)
+
         if chunks:
             embeddings = embed_texts(chunks)
-            await document_service.save_chunks(metadata.id, user_id, chunks, embeddings)
+            await document_service.save_chunks(metadata.id, user_id, chunks, embeddings, pages=chunk_pages)
         else:
             embeddings = []
         
@@ -273,10 +278,11 @@ async def get_document(
     "/{document_id}/chunks",
     response_model=DocumentChunksResponse,
     summary="Get document chunks",
-    description="Get all chunks and embeddings for a specific document."
+    description="Get a document's chunks with their page numbers; embeddings only when asked for."
 )
 async def get_document_chunks(
     document_id: str,
+    embeddings: bool = False,
     user_data: dict = Depends(verify_token)
 ):
     user_id = user_data["uid"]
@@ -294,7 +300,7 @@ async def get_document_chunks(
             detail="Access denied to this document"
         )
     
-    chunks = await document_service.get_document_chunks(document_id)
+    chunks = await document_service.get_document_chunks(document_id, with_embeddings=embeddings)
     
     return DocumentChunksResponse(
         document_id=document_id,

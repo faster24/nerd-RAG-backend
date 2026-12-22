@@ -47,7 +47,7 @@ def _next_chunks(doc_ids: List[str], covered: int, count: int) -> List[dict]:
         if skip >= n:
             skip -= n
             continue
-        cursor = (document_service.collection.find({"document_id": doc_id}, {"text": 1, "document_id": 1, "chunk_index": 1})
+        cursor = (document_service.collection.find({"document_id": doc_id}, {"text": 1, "document_id": 1, "chunk_index": 1, "page": 1})
                   .sort("chunk_index", ASCENDING).skip(skip).limit(count - len(out)))
         out.extend(cursor)
         skip = 0
@@ -62,7 +62,9 @@ def _bundle(chunks: List[dict]) -> SourceBundle:
     for i, c in enumerate(chunks, 1):
         label, text = f"S{i}", c["text"].strip()
         blocks.append(f"[{label}] From the student's notes ({filenames.get(c['document_id'], 'uploaded notes')}):\n{text}")
-        citations[label] = {"chunk_id": str(c["_id"]), "doc_id": c["document_id"], "quote": text[:QUOTE_LENGTH]}
+        citations[label] = {"chunk_id": str(c["_id"]), "doc_id": c["document_id"], "quote": text[:QUOTE_LENGTH],
+                            "filename": filenames.get(c["document_id"]), "page": c.get("page"),
+                            "chunk_index": c.get("chunk_index")}
     return SourceBundle(prompt_text="\n\n".join(blocks), citations=citations)
 
 

@@ -231,11 +231,11 @@ async def test_chunks_stored_with_user_id_and_read_back_from_top_level(test_db):
     captured = []
     with patch.object(document_service, "collection", collection), \
          patch.object(document_service.vector_store, "add_documents", lambda docs: captured.extend(docs)):
-        await document_service.save_chunks("doc_1", "user_a", ["first chunk", "second chunk"], [])
+        await document_service.save_chunks("doc_1", "user_a", ["first chunk", "second chunk"], [], pages=[3, 4])
 
         assert [d.metadata for d in captured] == [
-            {"document_id": "doc_1", "user_id": "user_a", "chunk_index": 0},
-            {"document_id": "doc_1", "user_id": "user_a", "chunk_index": 1},
+            {"document_id": "doc_1", "user_id": "user_a", "chunk_index": 0, "page": 3},
+            {"document_id": "doc_1", "user_id": "user_a", "chunk_index": 1, "page": 4},
         ]
 
         # Records exactly as langchain-mongodb writes them: metadata spread at the top level
@@ -339,7 +339,7 @@ def test_upload_without_readable_text_fails_clearly(test_db, as_user):
 
     as_user("user_a")
     with patch.object(document_service, "db", test_db), \
-         patch("apps.documents.routes.extract_text", return_value="   \n  "):
+         patch("apps.documents.routes.extract_pdf_pages", return_value=["   \n  ", ""]):
         response = client.post("/api/v1/documents/upload", files={"file": ("scan.pdf", b"%PDF-1.4 fake", "application/pdf")})
 
     assert response.status_code == 422

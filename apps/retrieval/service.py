@@ -117,6 +117,9 @@ class RetrievalService:
                 "chunk_id": str(doc.id or doc.metadata.get("_id")),
                 "doc_id": doc.metadata.get("document_id"),
                 "quote": text[:QUOTE_LENGTH],
+                "filename": filename,
+                "page": doc.metadata.get("page"),
+                "chunk_index": doc.metadata.get("chunk_index"),
             }
 
         for doc, _score in questions:

@@ -8,6 +8,10 @@ class FlashcardCitation(BaseModel):
     chunk_id: str
     doc_id: Optional[str] = None
     quote: Optional[str] = None
+    # Where it came from, for "file.pdf, p. 14" and opening the passage; None for the question bank
+    filename: Optional[str] = None
+    page: Optional[int] = None
+    chunk_index: Optional[int] = None
 
 
 class Flashcard(BaseModel):

@@ -144,7 +144,9 @@ class ChatService:
             text = doc.page_content.strip()
             filename = filenames.get(doc.metadata.get("document_id"), "uploaded notes")
             context_parts.append(f"From the student's notes ({filename}):\n{text}")
-            sources.append(ChatSource(subject="Your notes", topic_path=[filename], content=text[:200] + "..."))
+            sources.append(ChatSource(subject="Your notes", topic_path=[filename], content=text[:200] + "...",
+                                      doc_id=doc.metadata.get("document_id"), filename=filename,
+                                      page=doc.metadata.get("page"), chunk_index=doc.metadata.get("chunk_index")))
 
         for doc, score in question_hits:
             # page_content holds search_text; the rest of the question document is in metadata

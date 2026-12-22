@@ -13,6 +13,11 @@ class ChatSource(BaseModel):
     subject: str
     topic_path: List[str]
     content: str
+    # Set for the student's own notes, so the source can show its page and open the passage
+    doc_id: Optional[str] = None
+    filename: Optional[str] = None
+    page: Optional[int] = None
+    chunk_index: Optional[int] = None
 
 
 class ChatResponse(BaseModel):
