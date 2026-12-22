@@ -76,7 +76,7 @@ def plain_text(content: dict) -> str:
         if node.get("type") not in _INLINE:
             parts.append("\n")
         attrs = node.get("attrs") if isinstance(node.get("attrs"), dict) else {}
-        text = node.get("text") or attrs.get("latex")
+        text = node.get("text") or attrs.get("latex") or (attrs.get("code") if node.get("type") == "diagram" else None)
         if isinstance(text, str):
             parts.append(text)
         if node.get("type") == "sourceNote" and isinstance(attrs.get("sources"), list):

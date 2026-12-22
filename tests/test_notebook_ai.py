@@ -171,3 +171,36 @@ def test_delete_and_list(nb):
 
 def test_number_citations_leaves_ordinary_brackets():
     assert ai.number_citations("array[0] and [x] [S1][S2]", BUNDLE)[0] == "array[0] and [x] [1] [2]"
+
+
+def test_diagrams_are_drawn_from_the_text_alone_and_keep_their_labels(nb):
+    drawn = '```mermaid\nflowchart TD\n  A[S1] --> B[1]\n```'
+    nb["call"].return_value = (drawn, META)
+    r = _start(nb, "diagram")
+    assert r.status_code == 200
+    thread = r.json()
+    assert thread["messages"][-1]["content"] == drawn and thread["messages"][-1]["sources"] == []
+    r = client.post(f"{N}/threads/{thread['id']}/messages", json={"message": "Make it simpler"})
+    assert r.json()["messages"][-1]["content"] == drawn
+    sent = _sent(nb)
+    assert ai.DIAGRAM_RULE in sent[0]["content"]
+    assert {"role": "assistant", "content": drawn} in sent
+    nb["gather"].assert_not_called()
+
+
+def test_a_broken_diagram_can_be_fixed(nb):
+    nb["call"].return_value = ("```mermaid\nflowchart TD\n A --> B\n```", META)
+    reply = _start(nb, "fix", selected="```mermaid\nflowchart TD\n A --> --> B\n```", nearby="Error at line 2").json()["messages"][-1]
+    assert reply["content"].startswith("```mermaid") and reply["suggestion"]["status"] == "open"
+    nb["gather"].assert_not_called()
+
+
+def test_a_page_with_study_blocks_saves_and_its_diagram_is_found(nb):
+    content = {"type": "doc", "content": [
+        {"type": "quizBlock", "attrs": {"quizId": "quiz_1"}}, {"type": "flashcardsBlock", "attrs": {"cardIds": ["card_1"]}},
+        {"type": "diagram", "attrs": {"code": "flowchart TD\n A[Mitochondria] --> B"}}, {"type": "paragraph"}]}
+    r = client.put(f"{N}/pages/{nb['page']}/content", json={"title": "Cells", "content": content, "base_version": 1})
+    assert r.status_code == 200, r.text
+    assert client.get(f"{N}/pages/{nb['page']}").json()["content"] == content
+    found = client.get(f"{N}/pages", params={"q": "mitochondria"}, headers={"X-Workspace-Id": nb["ws"]}).json()
+    assert [p["id"] for p in found["pages"]] == [nb["page"]]

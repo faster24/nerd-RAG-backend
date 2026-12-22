@@ -37,11 +37,18 @@ REPLY_RULES = """You are answering beside the student's page, not changing it.
 - When you use one of the numbered sources, put its label right after the statement, like [S1]. Use only labels you were given.
 - If the sources are missing or unrelated, answer from general knowledge, without labels."""
 
+DIAGRAM_RULE = """Draw the student's text as one Mermaid diagram. Return only a ```mermaid code block, with nothing before or after it.
+- Use the kind that suits the text: flowchart, mindmap, sequenceDiagram or timeline.
+- Keep it to about 15 boxes, with short labels in the language of the text. Put flowchart labels in double quotes, like A["Label"].
+- Write formulas in labels as plain characters (H₂O, x²), not LaTeX. No links, images, colours, styling or settings."""
+
 # Action -> (what the student is recorded as asking, extra rule for the AI)
 SUGGESTIONS = {
     "rewrite": ("Rewrite this so it's clearer.", "Make it clearer and better organised, at about the same length."),
     "shorten": ("Make this shorter.", "Make it clearly shorter and keep every key point."),
     "translate": ("Translate this into {language}.", "Translate all of it and add nothing."),
+    "fix": ("Fix this diagram so it can be drawn.", "The text is a Mermaid diagram that can't be drawn; the nearby text, if any, is the "
+            "error. Return the whole diagram as a ```mermaid code block, with only the mistakes corrected."),
 }
 REPLIES = {
     "explain": ("Explain this.", "Explain the idea and the reasoning behind it in one or two short paragraphs, "
@@ -50,6 +57,7 @@ REPLIES = {
     "quiz": ("Quiz me on this.", "Quiz the student. First ask three short questions, numbered, without the answers. Each "
              "asks one thing only, in one sentence, with no second part. When the student answers, mark each "
              "one, explain any mistake briefly, and offer no new questions unless asked."),
+    "diagram": ("Make a diagram of this.", DIAGRAM_RULE),
     "ask": (None, "Answer the student's question about the text."),
     "write": (None, "Write what the student asks for, ready to go into their notes: only that text, with no introduction."),
 }
@@ -106,7 +114,7 @@ def build_messages(rules: str, blocks: List[Tuple[str, str]], history: List[dict
 
 async def _answer(user_id: str, workspace_id: str, *, suggest: bool, rule: str, request: str, text: str, focus: str = "",
                   nearby: str = "", history: List[dict] = (), favorite_ids: List[str] = (),
-                  block_ids: List[str] = ()) -> Tuple[List[dict], Optional[str]]:
+                  block_ids: List[str] = (), search: bool = True) -> Tuple[List[dict], Optional[str]]:
     """Ask the AI. Returns the two turns to store and the usage record to count once they are."""
     picked = [favorites.get(user_id, f) for f in dict.fromkeys(favorite_ids)]
     blocks = [("The text from the student's page" + (", all of which you return with your changes" if suggest else ""), text)] if text else []
@@ -116,7 +124,7 @@ async def _answer(user_id: str, workspace_id: str, *, suggest: bool, rule: str, 
     if nearby:
         blocks.append(("Text around it on the page, only to help you understand it", nearby))
     bundle = SourceBundle(prompt_text="")
-    if not suggest:
+    if search and not suggest:
         # "Explain this" finds nothing by itself, so search for the text too
         bundle = await _sources(user_id, workspace_id, f"{request}\n{(focus or text)[:QUERY_CHARS]}".strip(), picked)
         blocks.append(("Numbered sources", bundle.prompt_text))
@@ -129,7 +137,7 @@ async def _answer(user_id: str, workspace_id: str, *, suggest: bool, rule: str, 
     fenced = _FENCE.fullmatch(content)
     if suggest and fenced and not text.lstrip().startswith("```"):
         content = fenced[1].strip()
-    content, sources = (content, []) if suggest else number_citations(content, bundle)
+    content, sources = (content, []) if suggest or not search else number_citations(content, bundle)
     if not content:
         raise LLMError("The AI returned an empty answer. Please try again.", status.HTTP_502_BAD_GATEWAY)
     suggestion = {"block_ids": list(block_ids), "original": text, "status": "open"} if suggest else None
@@ -151,7 +159,7 @@ async def start(user_id: str, page_id: str, action: str, *, selected: str = "", 
     threads.check_room(user_id, page_id)
     messages, usage_id = await _answer(
         user_id, page["workspace_id"], suggest=suggest, rule=rule, request=request.format(language=language) if request else message,
-        text=selected, focus=focus, nearby=nearby, favorite_ids=favorite_ids, block_ids=block_ids)
+        text=selected, focus=focus, nearby=nearby, favorite_ids=favorite_ids, block_ids=block_ids, search=action != "diagram")
     # An accepted suggestion keeps the first block's id; a reply is inserted below the last one
     block_id = block_ids[0 if suggest else -1] if block_ids else None
     thread = threads.create(user_id, page_id, action, selected or message, block_id, messages)
@@ -176,12 +184,14 @@ async def follow_up(user_id: str, thread_id: str, *, message: str = "", suggest:
         # "Suggest again" repeats the first request, which also names the language for a translation
         request = message or (thread["messages"][0]["content"] if action in SUGGESTIONS else "Change the text the way we discussed.")
     else:
-        rule = REPLIES[action][1] if action == "quiz" else "Answer the student's latest message."
+        rule = REPLIES[action][1] if action in ("quiz", "diagram") else "Answer the student's latest message."
         request = message
     messages, usage_id = await _answer(
         user_id, thread["workspace_id"], suggest=suggest, rule=rule, request=request,
         text=selected if suggest else ("" if action == "write" else thread["text"]),
-        history=thread["messages"], favorite_ids=favorite_ids, block_ids=block_ids)
+        history=thread["messages"], favorite_ids=favorite_ids, block_ids=block_ids,
+        # A diagram draws only the text it's given. Its boxes can also look like source labels: A[S1]
+        search=action != "diagram")
     updated = threads.append(user_id, thread_id, messages, text=selected if suggest else None)
     usage.mark_counted(usage_id)
     return updated
