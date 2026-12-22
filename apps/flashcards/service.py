@@ -12,7 +12,7 @@ from apps.chat.llm import LLMError, llm_client
 from apps.flashcards.schedule import next_review
 from apps.usage import service as usage
 from apps.progress.service import progress_service
-from apps.retrieval.service import retrieval_service
+from apps.retrieval.service import SourceBundle, retrieval_service
 from core.mongo import get_database
 
 logger = logging.getLogger(__name__)
@@ -106,9 +106,13 @@ class FlashcardService:
         topic: Optional[str] = None,
         goal: Optional[str] = None,
         mode: Optional[str] = None,
+        bundle: Optional[SourceBundle] = None,
+        extra: Optional[dict] = None,
     ) -> List[dict]:
-        query = " ".join(part for part in (genre, topic, goal) if part)
-        bundle = await retrieval_service.gather_sources(user_id, query)
+        """`bundle` replaces retrieval with given sources (the exam plan's daily share); `extra` is stored on each card."""
+        if bundle is None:
+            query = " ".join(part for part in (genre, topic, goal) if part)
+            bundle = await retrieval_service.gather_sources(user_id, query)
         result, reply = await llm_client.complete_json(
             self.build_messages(genre, topic, goal, mode, bundle.prompt_text), user_id=user_id, task="flashcards"
         )
@@ -139,6 +143,7 @@ class FlashcardService:
                 # New cards are due the day they're made
                 "step": 0,
                 "due_day": today,
+                **(extra or {}),
             })
 
         if not cards:

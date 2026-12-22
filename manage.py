@@ -21,6 +21,8 @@ from apps.usage import service as usage_service
 from apps.invites import service as invite_service
 from apps.usage.routes import router as usage_router
 from apps.admin.routes import router as admin_router
+from apps.plans.routes import router as plans_router
+from apps.plans import service as plan_service
 import logging
 
 logging.basicConfig(
@@ -46,6 +48,7 @@ async def lifespan(app: FastAPI):
         progress_service.ensure_indexes()
         usage_service.ensure_indexes()
         invite_service.ensure_indexes()
+        plan_service.ensure_indexes()
     except Exception as e:
         logger.error(f"Failed to create database indexes: {e}")
 
@@ -82,6 +85,7 @@ app.include_router(quizzes_router)
 app.include_router(progress_router)
 app.include_router(usage_router)
 app.include_router(admin_router)
+app.include_router(plans_router)
 
 
 @app.get("/")
