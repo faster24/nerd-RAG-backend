@@ -89,7 +89,7 @@ def _status(plan: dict, today: str) -> dict:
     }
 
 
-def create(user_id: str, name: str, exam_date: str, doc_ids: List[str]) -> dict:
+def create(user_id: str, name: str, exam_date: str, doc_ids: List[str], workspace_id: str) -> dict:
     today = _today(user_id)
     try:
         date.fromisoformat(exam_date)
@@ -99,20 +99,20 @@ def create(user_id: str, name: str, exam_date: str, doc_ids: List[str]) -> dict:
         raise PlanError("The exam date must be in the future.")
     doc_ids = list(dict.fromkeys(doc_ids))
     owned = {d["id"] for d in document_service.db.metadata.find(
-        {"id": {"$in": doc_ids}, "user_id": user_id, "status": "completed"}, {"id": 1})}
+        {"id": {"$in": doc_ids}, "user_id": user_id, "workspace_id": workspace_id, "status": "completed"}, {"id": 1})}
     if not doc_ids or owned != set(doc_ids):
-        raise PlanError("Pick one or more of your processed documents.")
+        raise PlanError("Pick one or more of your processed documents in this workspace.")
     if _plans().count_documents({"user_id": user_id}) >= MAX_PLANS_PER_USER:
         raise PlanError(f"You can have up to {MAX_PLANS_PER_USER} exam plans. Delete one to add another.", status.HTTP_409_CONFLICT)
-    plan = {"id": f"plan_{uuid.uuid4().hex[:16]}", "user_id": user_id, "name": name.strip(), "exam_date": exam_date,
+    plan = {"id": f"plan_{uuid.uuid4().hex[:16]}", "user_id": user_id, "workspace_id": workspace_id, "name": name.strip(), "exam_date": exam_date,
             "doc_ids": doc_ids, "covered": 0, "last_generated_day": None, "created_at": datetime.now(timezone.utc)}
     _plans().insert_one(plan)
     return _status(plan, today)
 
 
-def list_for(user_id: str) -> List[dict]:
+def list_for(user_id: str, workspace_id: str) -> List[dict]:
     today = _today(user_id)
-    return [_status(p, today) for p in _plans().find({"user_id": user_id}).sort("exam_date", ASCENDING)]
+    return [_status(p, today) for p in _plans().find({"user_id": user_id, "workspace_id": workspace_id}).sort("exam_date", ASCENDING)]
 
 
 def delete(user_id: str, plan_id: str) -> bool:
@@ -142,6 +142,7 @@ async def make_todays_cards(user_id: str, plan_id: str) -> dict:
         cards = await flashcard_service.generate(
             user_id, plan["name"], topic=None, goal="Cover these sections for the exam", mode="exam",
             bundle=_bundle(chunks), extra={"exam_id": plan_id, "cap_day": pacing.cap_day(plan["exam_date"])},
+            workspace_id=plan.get("workspace_id"),
         )
     except Exception:
         _plans().update_one({"id": plan_id}, {"$set": {"last_generated_day": claimed.get("last_generated_day")}})

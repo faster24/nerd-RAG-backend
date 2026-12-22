@@ -17,7 +17,7 @@ client = TestClient(app)
 def test_pdf_is_chunked_per_page_and_pages_are_saved(uploads):
     saved = {}
 
-    async def save(doc_id, user_id, chunks, embeddings, pages=None):
+    async def save(doc_id, user_id, chunks, embeddings, pages=None, *, workspace_id):
         saved.update(chunks=chunks, pages=pages)
 
     with patch("apps.documents.routes.extract_pdf_pages", lambda content: ["page one text", "", "page three text"]), \
@@ -31,7 +31,7 @@ def test_pdf_is_chunked_per_page_and_pages_are_saved(uploads):
 def test_text_files_have_no_pages(uploads):
     saved = {}
 
-    async def save(doc_id, user_id, chunks, embeddings, pages=None):
+    async def save(doc_id, user_id, chunks, embeddings, pages=None, *, workspace_id):
         saved["pages"] = pages
 
     with patch.object(document_service, "save_chunks", save):
@@ -46,7 +46,7 @@ async def test_note_citations_carry_file_page_and_position():
     with patch.object(retrieval_service, "search_user_chunks", AsyncMock(return_value=[(hit, 0.9)])), \
          patch.object(retrieval_service, "search_questions", AsyncMock(return_value=[])), \
          patch.object(document_service, "get_filenames", lambda ids: {"d1": "Biology.pdf"}):
-        bundle = await retrieval_service.gather_sources("u1", "atp")
+        bundle = await retrieval_service.gather_sources("u1", "atp", workspace_id="ws1")
     assert bundle.citations["S1"] == {"chunk_id": "c1", "doc_id": "d1", "quote": "Mitochondria make ATP.",
                                       "filename": "Biology.pdf", "page": 14, "chunk_index": 4}
 

@@ -45,7 +45,7 @@ async def rechunk(doc: dict, dry_run: bool):
         return
 
     # Insert the new chunks first so a failure never leaves the document without any
-    await document_service.save_chunks(doc["id"], doc["user_id"], new_chunks, [])
+    await document_service.save_chunks(doc["id"], doc["user_id"], new_chunks, [], workspace_id=doc.get("workspace_id"))
     document_service.collection.delete_many({"_id": {"$in": [c["_id"] for c in old]}})
     document_service.db.metadata.update_one(
         {"id": doc["id"]},

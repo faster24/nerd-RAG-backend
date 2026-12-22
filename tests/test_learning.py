@@ -135,9 +135,9 @@ def test_normalize_question_rejects_bad_shapes(raw):
 
 # --- Quizzes ---------------------------------------------------------------------
 
-def _generate_quiz(num_questions=3):
+def _generate_quiz(num_questions=3, headers=None):
     with patch("apps.chat.llm.llm_client.complete_json", AsyncMock(return_value=(QUIZ_JSON, LLMReply(content="", usage_id=None)))):
-        return client.post("/api/v1/quizzes/generate", json={
+        return client.post("/api/v1/quizzes/generate", headers=headers, json={
             "topic": "Acids and bases", "subject": "Chemistry", "difficulty": "easy", "num_questions": num_questions,
         })
 
@@ -231,11 +231,12 @@ async def test_chunks_stored_with_user_id_and_read_back_from_top_level(test_db):
     captured = []
     with patch.object(document_service, "collection", collection), \
          patch.object(document_service.vector_store, "add_documents", lambda docs: captured.extend(docs)):
-        await document_service.save_chunks("doc_1", "user_a", ["first chunk", "second chunk"], [], pages=[3, 4])
+        await document_service.save_chunks("doc_1", "user_a", ["first chunk", "second chunk"], [], pages=[3, 4],
+                                           workspace_id="ws1")
 
         assert [d.metadata for d in captured] == [
-            {"document_id": "doc_1", "user_id": "user_a", "chunk_index": 0, "page": 3},
-            {"document_id": "doc_1", "user_id": "user_a", "chunk_index": 1, "page": 4},
+            {"document_id": "doc_1", "user_id": "user_a", "workspace_id": "ws1", "chunk_index": 0, "page": 3},
+            {"document_id": "doc_1", "user_id": "user_a", "workspace_id": "ws1", "chunk_index": 1, "page": 4},
         ]
 
         # Records exactly as langchain-mongodb writes them: metadata spread at the top level
@@ -315,7 +316,7 @@ async def test_weak_vector_matches_are_dropped():
     strong, weak = (NOTE_HIT[0], settings.retrieval_min_score + 0.1), (NOTE_HIT[0], settings.retrieval_min_score - 0.1)
     with patch.object(document_service.vector_store, "similarity_search_with_score", lambda *a, **k: [strong, weak]), \
          patch.object(retrieval_service.questions_store, "similarity_search_with_score", lambda *a, **k: [weak]):
-        assert await retrieval_service.search_user_chunks("user_a", "q") == [strong]
+        assert await retrieval_service.search_user_chunks("user_a", "q", workspace_id="ws1") == [strong]
         assert await retrieval_service.search_questions("q") == []
 
 

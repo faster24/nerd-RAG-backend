@@ -5,8 +5,6 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from fastapi.testclient import TestClient
 from langchain_core.documents import Document
-from pymongo import MongoClient
-from pymongo.errors import PyMongoError
 
 from apps.chat.llm import CLAUDE_ARGV, UNTRUSTED_RULE, CliClient, LLMError, LLMReply, api_messages, flatten
 from apps.chat.service import chat_service
@@ -230,19 +228,9 @@ def test_unknown_roles_are_dropped():
 # --- Session endpoints (local MongoDB, throwaway database) ---------------------
 
 @pytest.fixture
-def chat_db():
-    mongo = MongoClient(settings.mongodb_uri, serverSelectionTimeoutMS=2000)
-    try:
-        mongo.admin.command("ping")
-    except PyMongoError:
-        pytest.skip("MongoDB is not reachable")
-
-    db = mongo["rag_dashboard_test"]
-    with patch("apps.chat.service.get_database", lambda: db):
-        chat_service.ensure_indexes()
-        yield db
-    mongo.drop_database("rag_dashboard_test")
-    mongo.close()
+def chat_db(test_db):
+    chat_service.ensure_indexes()
+    return test_db
 
 
 @pytest.fixture

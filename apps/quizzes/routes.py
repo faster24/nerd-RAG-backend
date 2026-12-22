@@ -13,6 +13,7 @@ from apps.quizzes.schemas import (
 )
 from apps.progress.service import progress_service
 from apps.quizzes.service import QuizNotFound, quiz_service
+from apps.workspaces.deps import current_workspace
 from core.middleware import verify_token
 
 logger = logging.getLogger(__name__)
@@ -31,7 +32,7 @@ def _quiz_not_found() -> HTTPException:
     summary="Generate a quiz",
     description="Generate a multiple-choice quiz grounded in the user's documents and the question bank. Answers are hidden until submitted.",
 )
-async def generate_quiz(payload: QuizGenerateRequest, user_data: dict = Depends(verify_token)):
+async def generate_quiz(payload: QuizGenerateRequest, user_data: dict = Depends(current_workspace)):
     try:
         usage.remember_timezone(user_data["uid"], payload.tz)
         quiz = await quiz_service.generate(
@@ -40,6 +41,7 @@ async def generate_quiz(payload: QuizGenerateRequest, user_data: dict = Depends(
             (payload.subject or "").strip() or None,
             payload.difficulty,
             payload.num_questions,
+            workspace_id=user_data["workspace_id"],
         )
         progress_service.record_manual(user_data["uid"], f"quiz:{quiz['id']}", quiz["topic"], payload.tz)
         return QuizDetail(**quiz)
@@ -51,8 +53,8 @@ async def generate_quiz(payload: QuizGenerateRequest, user_data: dict = Depends(
 
 
 @router.get("", response_model=QuizListResponse, summary="List quizzes")
-async def list_quizzes(limit: int = Query(50, ge=1, le=200), user_data: dict = Depends(verify_token)):
-    quizzes, total = await quiz_service.list_quizzes(user_data["uid"], limit)
+async def list_quizzes(limit: int = Query(50, ge=1, le=200), user_data: dict = Depends(current_workspace)):
+    quizzes, total = await quiz_service.list_quizzes(user_data["uid"], limit, user_data["workspace_id"])
     return QuizListResponse(quizzes=quizzes, total=total)
 
 

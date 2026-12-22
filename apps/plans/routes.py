@@ -6,6 +6,7 @@ from pydantic import BaseModel, Field
 from apps.chat.llm import LLMError
 from apps.flashcards.schemas import Flashcard
 from apps.plans import service as plans
+from apps.workspaces.deps import current_workspace
 from core.middleware import verify_token
 
 router = APIRouter(prefix="/api/v1/plans", tags=["Exam plans"])
@@ -22,14 +23,14 @@ def _fail(e: plans.PlanError):
 
 
 @router.get("", summary="Your exam plans with today's share")
-async def list_plans(user_data: dict = Depends(verify_token)):
-    return {"plans": plans.list_for(user_data["uid"])}
+async def list_plans(user_data: dict = Depends(current_workspace)):
+    return {"plans": plans.list_for(user_data["uid"], user_data["workspace_id"])}
 
 
 @router.post("", status_code=status.HTTP_201_CREATED, summary="Create an exam plan")
-async def create_plan(payload: PlanCreateRequest, user_data: dict = Depends(verify_token)):
+async def create_plan(payload: PlanCreateRequest, user_data: dict = Depends(current_workspace)):
     try:
-        return plans.create(user_data["uid"], payload.name, payload.exam_date, payload.doc_ids)
+        return plans.create(user_data["uid"], payload.name, payload.exam_date, payload.doc_ids, user_data["workspace_id"])
     except plans.PlanError as e:
         _fail(e)
 

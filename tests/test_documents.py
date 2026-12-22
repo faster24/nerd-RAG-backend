@@ -14,6 +14,7 @@ from apps.documents.service import (
     DocumentService,
 )
 from apps.documents.schemas import DocumentType, DocumentStatus, DocumentMetadata
+from apps.workspaces.deps import current_workspace
 from core.middleware import verify_token
 import numpy as np
 
@@ -24,6 +25,7 @@ client = TestClient(app)
 @pytest.fixture(autouse=True)
 def override_auth_dependency():
     app.dependency_overrides[verify_token] = lambda: {"uid": "test_user"}
+    app.dependency_overrides[current_workspace] = lambda: {"uid": "test_user", "workspace_id": "ws_test", "instructions": ""}
     # Upload limits are covered in test_upload_limits.py; keep these tests off the real database
     with patch("apps.documents.routes.check_upload_allowed"), patch("apps.documents.routes.usage.record"):
         yield

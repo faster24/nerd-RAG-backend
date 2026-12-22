@@ -17,6 +17,7 @@ from apps.documents.schemas import (
     Question,
     QuestionUploadResponse,
 )
+from apps.workspaces.deps import current_workspace
 from core.middleware import verify_token
 from core.auth_dependencies import require_admin
 from core.settings import settings
@@ -81,6 +82,8 @@ async def process_document(
     file: UploadFile,
     config: Optional[ChunkingConfig] = None,
     role: Optional[str] = None,
+    *,
+    workspace_id: str,
 ) -> DocumentResponse:
     if not file.filename:
         raise HTTPException(
@@ -109,7 +112,8 @@ async def process_document(
         file_type=file_type,
         file_size=file_size,
         chunk_size=chunk_size,
-        chunk_overlap=chunk_overlap
+        chunk_overlap=chunk_overlap,
+        workspace_id=workspace_id,
     )
     
     try:
@@ -134,7 +138,8 @@ async def process_document(
 
         if chunks:
             embeddings = embed_texts(chunks)
-            await document_service.save_chunks(metadata.id, user_id, chunks, embeddings, pages=chunk_pages)
+            await document_service.save_chunks(metadata.id, user_id, chunks, embeddings, pages=chunk_pages,
+                                               workspace_id=workspace_id)
         else:
             embeddings = []
         
@@ -192,10 +197,11 @@ async def upload_document(
     file: UploadFile = File(...),
     chunk_size: int = Form(settings.chunk_size),
     chunk_overlap: int = Form(settings.chunk_overlap),
-    user_data: dict = Depends(verify_token)
+    user_data: dict = Depends(current_workspace)
 ):
     user_id = user_data["uid"]
-    return await process_document(user_id, file, _chunking_for(user_data, chunk_size, chunk_overlap), user_data.get("role"))
+    return await process_document(user_id, file, _chunking_for(user_data, chunk_size, chunk_overlap), user_data.get("role"),
+                                  workspace_id=user_data["workspace_id"])
 
 
 @router.post(
@@ -208,7 +214,7 @@ async def upload_documents_batch(
     files: List[UploadFile] = File(...),
     chunk_size: int = Form(settings.chunk_size),
     chunk_overlap: int = Form(settings.chunk_overlap),
-    user_data: dict = Depends(verify_token)
+    user_data: dict = Depends(current_workspace)
 ):
     user_id = user_data["uid"]
     config = _chunking_for(user_data, chunk_size, chunk_overlap)
@@ -218,7 +224,8 @@ async def upload_documents_batch(
     
     for file in files:
         try:
-            result = await process_document(user_id, file, config, user_data.get("role"))
+            result = await process_document(user_id, file, config, user_data.get("role"),
+                                            workspace_id=user_data["workspace_id"])
             successful.append(result)
         except HTTPException as e:
             failed.append(UploadError(filename=file.filename or "unknown", error=e.detail))
@@ -235,10 +242,10 @@ async def upload_documents_batch(
     description="Get a list of all documents uploaded by the current user."
 )
 async def list_documents(
-    user_data: dict = Depends(verify_token)
+    user_data: dict = Depends(current_workspace)
 ):
     user_id = user_data["uid"]
-    documents = await document_service.get_user_documents(user_id)
+    documents = await document_service.get_user_documents(user_id, user_data["workspace_id"])
     return DocumentListResponse(documents=documents, total=len(documents))
 
 

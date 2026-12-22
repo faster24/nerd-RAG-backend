@@ -129,7 +129,7 @@ class QuizService:
 
     def ensure_indexes(self):
         self.quizzes.create_index([("id", ASCENDING)], unique=True)
-        self.quizzes.create_index([("user_id", ASCENDING), ("created_at", DESCENDING)])
+        self.quizzes.create_index([("user_id", ASCENDING), ("workspace_id", ASCENDING), ("created_at", DESCENDING)])
         self.attempts.create_index([("quiz_id", ASCENDING), ("created_at", DESCENDING)])
         self.attempts.create_index([("user_id", ASCENDING), ("created_at", DESCENDING)])
 
@@ -146,9 +146,10 @@ class QuizService:
             {"role": "user", "content": request},
         ]
 
-    async def generate(self, user_id: str, topic: str, subject: Optional[str], difficulty: str, num_questions: int) -> dict:
+    async def generate(self, user_id: str, topic: str, subject: Optional[str], difficulty: str, num_questions: int,
+                       *, workspace_id: str) -> dict:
         query = f"{subject} {topic}" if subject else topic
-        bundle = await retrieval_service.gather_sources(user_id, query)
+        bundle = await retrieval_service.gather_sources(user_id, query, workspace_id=workspace_id)
         result, reply = await llm_client.complete_json(
             self.build_messages(topic, subject, difficulty, num_questions, bundle.prompt_text), user_id=user_id, task="quizzes"
         )
@@ -169,6 +170,7 @@ class QuizService:
         quiz = {
             "id": f"quiz_{uuid.uuid4().hex[:16]}",
             "user_id": user_id,
+            "workspace_id": workspace_id,
             "title": title.strip()[:120] if isinstance(title, str) and title.strip() else topic[:120],
             "topic": topic,
             "subject": subject,
@@ -190,8 +192,8 @@ class QuizService:
             raise QuizNotFound(quiz_id)
         return quiz
 
-    async def list_quizzes(self, user_id: str, limit: int) -> tuple:
-        query = {"user_id": user_id}
+    async def list_quizzes(self, user_id: str, limit: int, workspace_id: str) -> tuple:
+        query = {"user_id": user_id, "workspace_id": workspace_id}
         docs = self.quizzes.find(query, {"questions.explanation": 0}).sort("created_at", DESCENDING).limit(limit)
         return [_summary_out(d) for d in docs], self.quizzes.count_documents(query)
 

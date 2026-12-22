@@ -77,10 +77,10 @@ class RetrievalService:
         hits = self.questions_store.similarity_search_with_score(query, k=k)
         return [(doc, score) for doc, score in hits if score >= settings.retrieval_min_score]
 
-    async def search_user_chunks(self, user_id: str, query: str, k: int = 6) -> List[Tuple[Document, float]]:
-        """Search only the chunks of documents uploaded by this user, dropping weak matches."""
+    async def search_user_chunks(self, user_id: str, query: str, k: int = 6, *, workspace_id: str) -> List[Tuple[Document, float]]:
+        """Search only this user's chunks in one workspace, dropping weak matches."""
         hits = document_service.vector_store.similarity_search_with_score(
-            query, k=k, pre_filter={"user_id": {"$eq": user_id}}
+            query, k=k, pre_filter={"$and": [{"user_id": {"$eq": user_id}}, {"workspace_id": {"$eq": workspace_id}}]}
         )
         return [(doc, score) for doc, score in hits if score >= settings.retrieval_min_score]
 
@@ -90,10 +90,12 @@ class RetrievalService:
         query: str,
         chunk_k: int = 6,
         question_k: int = 4,
+        *,
+        workspace_id: str,
     ) -> SourceBundle:
         """Retrieve the user's document chunks and question bank entries as numbered sources."""
         try:
-            chunks = await self.search_user_chunks(user_id, query, k=chunk_k)
+            chunks = await self.search_user_chunks(user_id, query, k=chunk_k, workspace_id=workspace_id)
         except Exception as e:
             # Missing or outdated index should degrade to question bank only, not fail the request
             logger.warning(f"Document chunk search failed: {e}")

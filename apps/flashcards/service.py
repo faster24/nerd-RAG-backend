@@ -77,7 +77,7 @@ class FlashcardService:
     def ensure_indexes(self):
         self.cards.create_index([("card_id", ASCENDING)], unique=True)
         self.cards.create_index([("user_id", ASCENDING), ("created_at", DESCENDING)])
-        self.cards.create_index([("user_id", ASCENDING), ("due_day", ASCENDING)])
+        self.cards.create_index([("user_id", ASCENDING), ("workspace_id", ASCENDING), ("due_day", ASCENDING)])
         # One review card per missed quiz question; generated cards have no source_question
         self.cards.create_index([("user_id", ASCENDING), ("source_question", ASCENDING)], unique=True,
                                 partialFilterExpression={"source_question": {"$exists": True}})
@@ -108,11 +108,13 @@ class FlashcardService:
         mode: Optional[str] = None,
         bundle: Optional[SourceBundle] = None,
         extra: Optional[dict] = None,
+        *,
+        workspace_id: str,
     ) -> List[dict]:
         """`bundle` replaces retrieval with given sources (the exam plan's daily share); `extra` is stored on each card."""
         if bundle is None:
             query = " ".join(part for part in (genre, topic, goal) if part)
-            bundle = await retrieval_service.gather_sources(user_id, query)
+            bundle = await retrieval_service.gather_sources(user_id, query, workspace_id=workspace_id)
         result, reply = await llm_client.complete_json(
             self.build_messages(genre, topic, goal, mode, bundle.prompt_text), user_id=user_id, task="flashcards"
         )
@@ -131,6 +133,7 @@ class FlashcardService:
             cards.append({
                 "card_id": f"card_{uuid.uuid4().hex[:16]}",
                 "user_id": user_id,
+                "workspace_id": workspace_id,
                 "concept_ids": [_slugify(t) for t in tags],
                 "question": question,
                 "answer": answer,
@@ -188,6 +191,7 @@ class FlashcardService:
             {"user_id": user_id, "source_question": f"{quiz['id']}:{question['id']}"},
             {"$setOnInsert": {
                 "card_id": f"card_{uuid.uuid4().hex[:16]}",
+                "workspace_id": quiz.get("workspace_id"),
                 "concept_ids": [], "concept_tags": [],
                 "question": f"{question['question']}\n\n{options}".strip(),
                 "answer": f"{correct['id']}. {correct['text']}" if correct else question["correct_option_id"],
@@ -200,15 +204,15 @@ class FlashcardService:
             upsert=True,
         )
 
-    async def due_cards(self, user_id: str, limit: int) -> tuple:
+    async def due_cards(self, user_id: str, limit: int, workspace_id: str) -> tuple:
         """Cards due today or earlier, oldest first. Cards made before scheduling existed have no due day: due now."""
         today = usage.local_day(usage.user_timezone(user_id))
-        query = {"user_id": user_id, "$or": [{"due_day": {"$lte": today}}, {"due_day": None}]}
+        query = {"user_id": user_id, "workspace_id": workspace_id, "$or": [{"due_day": {"$lte": today}}, {"due_day": None}]}
         docs = self.cards.find(query).sort([("due_day", ASCENDING), ("created_at", ASCENDING)]).limit(limit)
         return [_card_out(d) for d in docs], self.cards.count_documents(query)
 
-    async def list_cards(self, user_id: str, limit: int) -> tuple:
-        query = {"user_id": user_id}
+    async def list_cards(self, user_id: str, limit: int, workspace_id: str) -> tuple:
+        query = {"user_id": user_id, "workspace_id": workspace_id}
         docs = self.cards.find(query).sort("created_at", DESCENDING).limit(limit)
         return [_card_out(d) for d in docs], self.cards.count_documents(query)
 

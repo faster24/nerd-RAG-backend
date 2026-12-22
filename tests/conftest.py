@@ -33,7 +33,10 @@ def test_db():
         "apps.plans.service.get_database",
         "apps.workspaces.service.get_database",
     ]
-    patches = [patch(t, lambda: db) for t in targets]
+    from apps.documents.service import document_service
+    # document_service holds its own handles; point them here too so nothing reaches the dev database
+    patches = [patch(t, lambda: db) for t in targets] + [
+        patch.object(document_service, "db", db), patch.object(document_service, "collection", db["documents"])]
     for p in patches:
         p.start()
     try:
@@ -41,8 +44,22 @@ def test_db():
     finally:
         for p in patches:
             p.stop()
-        mongo.drop_database("rag_dashboard_test")
+        # Empty rather than drop: dropping a database per test leaks open files in mongod until it hits
+        # the container's 1024-file limit and aborts (WiredTiger error 24). Dropped once at session end.
+        for name in db.list_collection_names():
+            db[name].delete_many({})
         mongo.close()
+
+
+def pytest_sessionfinish(session, exitstatus):
+    from pymongo import MongoClient
+    from pymongo.errors import PyMongoError
+    from core.settings import settings
+    try:
+        with MongoClient(settings.mongodb_uri, serverSelectionTimeoutMS=2000) as mongo:
+            mongo.drop_database("rag_dashboard_test")
+    except PyMongoError:
+        pass
 
 
 @pytest.fixture

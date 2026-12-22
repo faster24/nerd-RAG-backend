@@ -15,6 +15,7 @@ from apps.flashcards.schemas import (
 )
 from apps.flashcards.service import FlashcardNotFound, flashcard_service
 from apps.progress.service import progress_service
+from apps.workspaces.deps import current_workspace
 from core.middleware import verify_token
 
 logger = logging.getLogger(__name__)
@@ -30,7 +31,7 @@ router = APIRouter(prefix="/api/v1/flashcards", tags=["Flashcards"])
 )
 async def generate_flashcards(
     payload: FlashcardGenerateRequest,
-    user_data: dict = Depends(verify_token),
+    user_data: dict = Depends(current_workspace),
 ):
     try:
         usage.remember_timezone(user_data["uid"], payload.tz)
@@ -40,6 +41,7 @@ async def generate_flashcards(
             (payload.topic or "").strip() or None,
             (payload.goal or "").strip() or None,
             (payload.mode or "").strip() or None,
+            workspace_id=user_data["workspace_id"],
         )
         topic = (payload.topic or "").strip() or payload.genre.strip()
         progress_service.record_manual(user_data["uid"], f"flashcards:{cards[0]['card_id']}", topic, payload.tz)
@@ -59,9 +61,9 @@ async def generate_flashcards(
 )
 async def due_flashcards(
     limit: int = Query(50, ge=1, le=200),
-    user_data: dict = Depends(verify_token),
+    user_data: dict = Depends(current_workspace),
 ):
-    cards, total = await flashcard_service.due_cards(user_data["uid"], limit)
+    cards, total = await flashcard_service.due_cards(user_data["uid"], limit, user_data["workspace_id"])
     return FlashcardDueResponse(cards=[Flashcard(**c) for c in cards], due_total=total)
 
 
@@ -73,9 +75,9 @@ async def due_flashcards(
 )
 async def list_flashcards(
     limit: int = Query(50, ge=1, le=200),
-    user_data: dict = Depends(verify_token),
+    user_data: dict = Depends(current_workspace),
 ):
-    cards, total = await flashcard_service.list_cards(user_data["uid"], limit)
+    cards, total = await flashcard_service.list_cards(user_data["uid"], limit, user_data["workspace_id"])
     return FlashcardListResponse(cards=[Flashcard(**c) for c in cards], total=total)
 
 

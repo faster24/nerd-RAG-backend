@@ -146,7 +146,8 @@ class DocumentService:
         file_type: DocumentType,
         file_size: int,
         chunk_size: int = None,
-        chunk_overlap: int = None
+        chunk_overlap: int = None,
+        workspace_id: Optional[str] = None,
     ) -> DocumentMetadata:
         doc_id = self.generate_document_id()
         now = datetime.utcnow()
@@ -160,13 +161,15 @@ class DocumentService:
             chunks_count=0,
             status=DocumentStatus.PENDING,
             created_at=now,
-            updated_at=now
+            updated_at=now,
+            workspace_id=workspace_id,
         )
         
         doc_key = f"doc:{doc_id}"
         doc_data = {
             "id": doc_id,
             "user_id": user_id,
+            "workspace_id": workspace_id,
             "filename": filename,
             "file_type": file_type.value,
             "file_size": file_size,
@@ -232,14 +235,15 @@ class DocumentService:
             status=DocumentStatus(data["status"]),
             created_at=datetime.fromisoformat(data["created_at"]),
             updated_at=datetime.fromisoformat(data["updated_at"]) if data.get("updated_at") else None,
-            error_message=data.get("error_message")
+            error_message=data.get("error_message"),
+            workspace_id=data.get("workspace_id"),
         )
     
     def count_user_documents(self, user_id: str) -> int:
         return self.db.metadata.count_documents({"user_id": user_id})
 
-    async def get_user_documents(self, user_id: str) -> List[DocumentMetadata]:
-        cursor = self.db.metadata.find({"user_id": user_id}).sort("created_at", -1)
+    async def get_user_documents(self, user_id: str, workspace_id: str) -> List[DocumentMetadata]:
+        cursor = self.db.metadata.find({"user_id": user_id, "workspace_id": workspace_id}).sort("created_at", -1)
         documents = []
         
         for data in cursor:
@@ -253,19 +257,20 @@ class DocumentService:
                 status=DocumentStatus(data["status"]),
                 created_at=datetime.fromisoformat(data["created_at"]),
                 updated_at=datetime.fromisoformat(data["updated_at"]) if data.get("updated_at") else None,
-                error_message=data.get("error_message")
+                error_message=data.get("error_message"),
+                workspace_id=data.get("workspace_id"),
             ))
         
         return documents
     
     async def save_chunks(self, doc_id: str, user_id: str, chunks: List[str], embeddings: List[List[float]],
-                          pages: Optional[List[Optional[int]]] = None):
+                          pages: Optional[List[Optional[int]]] = None, *, workspace_id: str):
         # LangChain stores metadata fields at the top level of each chunk record, next to text/embedding.
         # user_id is a filter field on the vector index so retrieval can be scoped to one user.
         documents = [
             Document(
                 page_content=chunk,
-                metadata={"document_id": doc_id, "user_id": user_id, "chunk_index": i,
+                metadata={"document_id": doc_id, "user_id": user_id, "workspace_id": workspace_id, "chunk_index": i,
                           # PDF page (1-based) for citations; None for text and Markdown
                           "page": pages[i] if pages else None}
             )
@@ -311,7 +316,8 @@ class DocumentService:
             "similarity": "cosine",
         }
         definitions = {
-            self.collection: {"fields": [vector_field, {"type": "filter", "path": "user_id"}]},
+            self.collection: {"fields": [vector_field, {"type": "filter", "path": "user_id"},
+                                         {"type": "filter", "path": "workspace_id"}]},
             self.questions_collection: {"fields": [vector_field]},
         }
         name = settings.mongodb_vector_index_name

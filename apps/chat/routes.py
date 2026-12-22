@@ -15,6 +15,7 @@ from apps.chat.schemas import (
 )
 from apps.chat.service import ChatSessionNotFound, chat_service
 from apps.usage import service as usage
+from apps.workspaces.deps import current_workspace
 from core.middleware import verify_token
 import logging
 
@@ -35,10 +36,10 @@ def _session_not_found() -> HTTPException:
 )
 async def create_session(
     payload: Optional[ChatSessionCreateRequest] = None,
-    user_data: dict = Depends(verify_token),
+    user_data: dict = Depends(current_workspace),
 ):
     payload = payload or ChatSessionCreateRequest()
-    session = await chat_service.create_session(user_data["uid"], payload.title, payload.message)
+    session = await chat_service.create_session(user_data["uid"], payload.title, payload.message, user_data["workspace_id"])
     return ChatSessionResponse(**session)
 
 
@@ -51,9 +52,9 @@ async def create_session(
 async def list_sessions(
     limit: int = Query(20, ge=1, le=100),
     cursor: Optional[str] = None,
-    user_data: dict = Depends(verify_token),
+    user_data: dict = Depends(current_workspace),
 ):
-    sessions, next_cursor, total = await chat_service.list_sessions(user_data["uid"], limit, cursor)
+    sessions, next_cursor, total = await chat_service.list_sessions(user_data["uid"], limit, cursor, user_data["workspace_id"])
     return ChatSessionListResponse(sessions=sessions, next_cursor=next_cursor, total=total)
 
 

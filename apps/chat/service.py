@@ -88,7 +88,7 @@ class ChatService:
 
     def ensure_indexes(self):
         self.sessions.create_index([("id", ASCENDING)], unique=True)
-        self.sessions.create_index([("user_id", ASCENDING), ("updated_at", DESCENDING)])
+        self.sessions.create_index([("user_id", ASCENDING), ("workspace_id", ASCENDING), ("updated_at", DESCENDING)])
         self.messages.create_index([("id", ASCENDING)], unique=True)
         self.messages.create_index([("session_id", ASCENDING), ("_id", ASCENDING)])
 
@@ -120,20 +120,21 @@ class ChatService:
         )
         return f"{previous}\n{message}" if previous else message
 
-    async def search_user_notes(self, user_id: str, query: str, k: int = 4) -> List[Tuple[dict, float]]:
+    async def search_user_notes(self, user_id: str, query: str, k: int = 4, *, workspace_id: str) -> List[Tuple[dict, float]]:
         try:
-            return await retrieval_service.search_user_chunks(user_id, query, k=k)
+            return await retrieval_service.search_user_chunks(user_id, query, k=k, workspace_id=workspace_id)
         except Exception as e:
             # A missing or outdated index should degrade to question bank only, not fail the chat
             logger.warning(f"Document chunk search failed: {e}")
             return []
 
-    async def generate(self, message: str, history: Optional[List[dict]] = None, user_id: Optional[str] = None):
+    async def generate(self, message: str, history: Optional[List[dict]] = None, user_id: Optional[str] = None,
+                       workspace_id: Optional[str] = None):
         """Retrieve the user's notes and question bank context, then ask the LLM. Returns (reply, sources)."""
         history = history or []
         query = self.retrieval_query(message, history)
 
-        note_hits = await self.search_user_notes(user_id, query) if user_id else []
+        note_hits = await self.search_user_notes(user_id, query, workspace_id=workspace_id) if user_id and workspace_id else []
         question_hits = await self.search_questions(query, k=4)
 
         context_parts = []
@@ -164,12 +165,14 @@ class ChatService:
         reply = await llm_client.complete(llm_messages, user_id=user_id, task="chat")
         return reply, sources
 
-    async def create_session(self, user_id: str, title: Optional[str] = None, message: Optional[str] = None) -> dict:
+    async def create_session(self, user_id: str, title: Optional[str] = None, message: Optional[str] = None,
+                             workspace_id: Optional[str] = None) -> dict:
         now = datetime.now(timezone.utc)
         title = (title or "").strip() or (message or "").strip()[:60] or DEFAULT_SESSION_TITLE
         session = {
             "id": f"chat_{uuid.uuid4().hex[:16]}",
             "user_id": user_id,
+            "workspace_id": workspace_id,
             "title": title,
             "created_at": now,
             "updated_at": now,
@@ -184,8 +187,8 @@ class ChatService:
             raise ChatSessionNotFound(session_id)
         return session
 
-    async def list_sessions(self, user_id: str, limit: int, cursor: Optional[str] = None):
-        query = {"user_id": user_id}
+    async def list_sessions(self, user_id: str, limit: int, cursor: Optional[str] = None, workspace_id: Optional[str] = None):
+        query = {"user_id": user_id, "workspace_id": workspace_id}
         total = self.sessions.count_documents(query)
 
         if cursor:
@@ -240,7 +243,8 @@ class ChatService:
         recent.reverse()
 
         # Nothing is stored until the LLM succeeds, so a retry won't duplicate the user's turn
-        reply, sources = await self.generate(content, recent, user_id=user_id)
+        # A chat searches the notes of the workspace it was started in
+        reply, sources = await self.generate(content, recent, user_id=user_id, workspace_id=session.get("workspace_id"))
 
         answered_at = datetime.now(timezone.utc)
         user_message = {

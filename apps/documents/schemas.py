@@ -40,6 +40,7 @@ class DocumentMetadata(BaseModel):
     created_at: datetime
     updated_at: Optional[datetime] = None
     error_message: Optional[str] = None
+    workspace_id: Optional[str] = None
 
 
 class DocumentResponse(BaseModel):

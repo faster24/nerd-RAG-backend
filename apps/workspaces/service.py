@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 from typing import List, Optional
 
 from fastapi import status
-from pymongo import ASCENDING, ReturnDocument
+from pymongo import ASCENDING
 from pymongo.errors import DuplicateKeyError
 
 from core.mongo import get_database
@@ -37,18 +37,34 @@ def _out(ws: dict) -> dict:
     return {k: ws.get(k) for k in ("id", "name", "instructions", "archived", "is_default", "created_at")}
 
 
+def _content_collections():
+    from apps.documents.service import document_service
+    db = get_database()
+    # Messages and attempts belong to a session or quiz, so they follow it
+    return [document_service.db.metadata, document_service.collection,
+            db["chat_sessions"], db["flashcards"], db["quizzes"], db["exam_plans"]]
+
+
+def adopt_existing(user_id: str, workspace_id: str) -> None:
+    """Put the user's records from before workspaces into this workspace. Safe to repeat."""
+    for coll in _content_collections():
+        coll.update_many({"user_id": user_id, "workspace_id": {"$exists": False}}, {"$set": {"workspace_id": workspace_id}})
+
+
 def get_default(user_id: str) -> dict:
-    """The user's General workspace, created the first time it's needed. Relies on the unique
-    one-default-per-user index (created at startup) so two first requests can't both create one."""
+    """The user's General workspace, created (and given their older records) the first time it's needed.
+    The unique one-default-per-user index (created at startup) stops two first requests both creating one."""
+    ws = _workspaces().find_one({"user_id": user_id, "is_default": True})
+    if ws:
+        return ws
+    ws = {"id": f"ws_{uuid.uuid4().hex[:16]}", "user_id": user_id, "name": DEFAULT_NAME, "instructions": "",
+          "archived": False, "is_default": True, "created_at": datetime.now(timezone.utc)}
     try:
-        return _workspaces().find_one_and_update(
-            {"user_id": user_id, "is_default": True},
-            {"$setOnInsert": {"id": f"ws_{uuid.uuid4().hex[:16]}", "name": DEFAULT_NAME, "instructions": "",
-                              "archived": False, "created_at": datetime.now(timezone.utc)}},
-            upsert=True, return_document=ReturnDocument.AFTER,
-        )
+        _workspaces().insert_one(ws)
     except DuplicateKeyError:  # lost the race: the other request created it
         return _workspaces().find_one({"user_id": user_id, "is_default": True})
+    adopt_existing(user_id, ws["id"])
+    return ws
 
 
 def get_owned(user_id: str, workspace_id: str) -> Optional[dict]:
