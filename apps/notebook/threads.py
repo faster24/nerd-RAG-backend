@@ -36,7 +36,7 @@ def summary(thread: dict) -> dict:
 
 
 def detail(thread: dict) -> dict:
-    return {**summary(thread), "messages": [{**m, "created_at": _iso(m["created_at"])} for m in thread["messages"]]}
+    return {**summary(thread), "text": thread["text"], "messages": [{**m, "created_at": _iso(m["created_at"])} for m in thread["messages"]]}
 
 
 def open_page(user_id: str, page_id: str) -> dict:
