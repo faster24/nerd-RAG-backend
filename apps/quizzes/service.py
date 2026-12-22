@@ -9,6 +9,7 @@ from pymongo import ASCENDING, DESCENDING
 from pymongo.collection import Collection
 
 from apps.chat.llm import LLMError, llm_client
+from apps.flashcards.service import flashcard_service
 from apps.usage import service as usage
 from apps.progress.service import progress_service
 from apps.retrieval.service import SourceBundle, retrieval_service
@@ -229,6 +230,14 @@ class QuizService:
             "created_at": datetime.now(timezone.utc),
         }
         self.attempts.insert_one(attempt)
+
+        try:
+            for q, r in zip(quiz["questions"], results):
+                if not r["is_correct"]:
+                    flashcard_service.add_missed_question(user_id, quiz, q)
+        except Exception as e:
+            # The attempt is already saved; failing to schedule reviews must not lose it
+            logger.error(f"Adding missed questions of {attempt['attempt_id']} to review failed: {e}")
 
         best = quiz.get("best_score")
         self.quizzes.update_one(

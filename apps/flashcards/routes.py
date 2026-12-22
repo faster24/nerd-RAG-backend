@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from apps.chat.llm import LLMError
 from apps.usage import service as usage
 from apps.flashcards.schemas import (
+    FlashcardDueResponse,
     Flashcard,
     FlashcardGenerateRequest,
     FlashcardGenerateResponse,
@@ -48,6 +49,20 @@ async def generate_flashcards(
     except Exception as e:
         logger.error(f"Flashcard generation failed: {e}")
         raise HTTPException(status_code=500, detail="Flashcard generation failed")
+
+
+@router.get(
+    "/due",
+    response_model=FlashcardDueResponse,
+    summary="Cards due for review today",
+    description="The current user's cards due today or earlier, oldest first, with the total due count.",
+)
+async def due_flashcards(
+    limit: int = Query(50, ge=1, le=200),
+    user_data: dict = Depends(verify_token),
+):
+    cards, total = await flashcard_service.due_cards(user_data["uid"], limit)
+    return FlashcardDueResponse(cards=[Flashcard(**c) for c in cards], due_total=total)
 
 
 @router.get(

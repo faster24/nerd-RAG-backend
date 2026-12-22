@@ -9,6 +9,7 @@ from pymongo import ASCENDING, DESCENDING, ReturnDocument
 from pymongo.collection import Collection
 
 from apps.chat.llm import LLMError, llm_client
+from apps.flashcards.schedule import next_review
 from apps.usage import service as usage
 from apps.progress.service import progress_service
 from apps.retrieval.service import retrieval_service
@@ -76,6 +77,10 @@ class FlashcardService:
     def ensure_indexes(self):
         self.cards.create_index([("card_id", ASCENDING)], unique=True)
         self.cards.create_index([("user_id", ASCENDING), ("created_at", DESCENDING)])
+        self.cards.create_index([("user_id", ASCENDING), ("due_day", ASCENDING)])
+        # One review card per missed quiz question; generated cards have no source_question
+        self.cards.create_index([("user_id", ASCENDING), ("source_question", ASCENDING)], unique=True,
+                                partialFilterExpression={"source_question": {"$exists": True}})
 
     def build_messages(self, genre: str, topic: Optional[str], goal: Optional[str], mode: Optional[str], sources: str) -> List[dict]:
         mode_key = (mode or "adaptive").strip().lower()
@@ -109,6 +114,7 @@ class FlashcardService:
         )
 
         now = datetime.now(timezone.utc)
+        today = usage.local_day(usage.user_timezone(user_id))
         cards = []
         for raw in (result.get("cards") or [])[:MAX_CARD_COUNT]:
             if not isinstance(raw, dict):
@@ -130,6 +136,9 @@ class FlashcardService:
                 "genre": genre,
                 "topic": topic,
                 "created_at": now,
+                # New cards are due the day they're made
+                "step": 0,
+                "due_day": today,
             })
 
         if not cards:
@@ -141,20 +150,57 @@ class FlashcardService:
         return [_card_out(c) for c in cards]
 
     async def review(self, user_id: str, card_id: str, result: str, tz: Optional[str] = None) -> dict:
+        current = self.cards.find_one({"card_id": card_id, "user_id": user_id}, {"step": 1, "cap_day": 1})
+        if not current:
+            # Same error for missing and foreign cards so ids can't be probed
+            raise FlashcardNotFound(card_id)
+        usage.remember_timezone(user_id, tz)
+        step, due_day = next_review(current.get("step", 0), result,
+                                    usage.local_day(usage.user_timezone(user_id)), current.get("cap_day"))
         card = self.cards.find_one_and_update(
             {"card_id": card_id, "user_id": user_id},
-            {"$set": {"last_result": result, "last_reviewed_at": datetime.now(timezone.utc)}, "$inc": {"review_count": 1}},
+            {"$set": {"last_result": result, "last_reviewed_at": datetime.now(timezone.utc),
+                      "step": step, "due_day": due_day},
+             "$inc": {"review_count": 1}},
             return_document=ReturnDocument.AFTER,
         )
         if not card:
-            # Same error for missing and foreign cards so ids can't be probed
             raise FlashcardNotFound(card_id)
         try:
             progress = progress_service.record_review(user_id, card, result, tz)
         except Exception as e:
             logger.error(f"Recording review of {card_id} failed: {e}")
             progress = None
-        return {"card_id": card_id, "result": result, "review_count": card["review_count"], "progress": progress}
+        return {"card_id": card_id, "result": result, "review_count": card["review_count"],
+                "due_day": due_day, "progress": progress}
+
+    def add_missed_question(self, user_id: str, quiz: dict, question: dict) -> None:
+        """Turn a missed quiz question into a review card due today. Missing it again resets the card."""
+        today = usage.local_day(usage.user_timezone(user_id))
+        options = "\n".join(f"{o['id']}. {o['text']}" for o in question.get("options", []))
+        correct = next((o for o in question.get("options", []) if o["id"] == question["correct_option_id"]), None)
+        self.cards.update_one(
+            {"user_id": user_id, "source_question": f"{quiz['id']}:{question['id']}"},
+            {"$setOnInsert": {
+                "card_id": f"card_{uuid.uuid4().hex[:16]}",
+                "concept_ids": [], "concept_tags": [],
+                "question": f"{question['question']}\n\n{options}".strip(),
+                "answer": f"{correct['id']}. {correct['text']}" if correct else question["correct_option_id"],
+                "explanation": question.get("explanation") or "",
+                "citations": question.get("citations", []),
+                "genre": quiz.get("subject") or quiz["topic"],
+                "topic": quiz["topic"],
+                "created_at": datetime.now(timezone.utc),
+            }, "$set": {"step": 0, "due_day": today}},
+            upsert=True,
+        )
+
+    async def due_cards(self, user_id: str, limit: int) -> tuple:
+        """Cards due today or earlier, oldest first. Cards made before scheduling existed have no due day: due now."""
+        today = usage.local_day(usage.user_timezone(user_id))
+        query = {"user_id": user_id, "$or": [{"due_day": {"$lte": today}}, {"due_day": None}]}
+        docs = self.cards.find(query).sort([("due_day", ASCENDING), ("created_at", ASCENDING)]).limit(limit)
+        return [_card_out(d) for d in docs], self.cards.count_documents(query)
 
     async def list_cards(self, user_id: str, limit: int) -> tuple:
         query = {"user_id": user_id}

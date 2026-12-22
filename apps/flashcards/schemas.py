@@ -20,6 +20,8 @@ class Flashcard(BaseModel):
     concept_tags: List[str]
     citations: List[FlashcardCitation]
     created_at: datetime
+    # Spaced repetition: the student's local day this card is next due (None = due now)
+    due_day: Optional[str] = None
 
 
 class FlashcardGenerateRequest(BaseModel):
@@ -37,6 +39,11 @@ class FlashcardGenerateResponse(BaseModel):
     cards: List[Flashcard]
 
 
+class FlashcardDueResponse(BaseModel):
+    cards: List[Flashcard]
+    due_total: int
+
+
 class FlashcardListResponse(BaseModel):
     cards: List[Flashcard]
     total: int
@@ -52,4 +59,5 @@ class FlashcardReviewResponse(BaseModel):
     card_id: str
     result: str
     review_count: int
+    due_day: str
     progress: Optional[dict] = None
