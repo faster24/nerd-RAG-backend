@@ -31,6 +31,7 @@ def test_db():
         "apps.invites.service.get_database",
         "apps.admin.routes.get_database",
         "apps.plans.service.get_database",
+        "apps.notebook.service.get_database",
         "apps.workspaces.service.get_database",
         "scripts.migrate_workspaces.get_database",
     ]
