@@ -32,6 +32,7 @@ def test_db():
         "apps.admin.routes.get_database",
         "apps.plans.service.get_database",
         "apps.workspaces.service.get_database",
+        "scripts.migrate_workspaces.get_database",
     ]
     from apps.documents.service import document_service
     # document_service holds its own handles; point them here too so nothing reaches the dev database

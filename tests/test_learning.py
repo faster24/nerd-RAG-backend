@@ -194,7 +194,7 @@ def test_quiz_ownership_and_delete(test_db, as_user, fake_sources):
     assert test_db["quiz_attempts"].count_documents({"quiz_id": quiz_id}) == 0
 
 
-def test_quiz_request_validation(as_user):
+def test_quiz_request_validation(test_db, as_user):
     as_user("user_a")
     assert client.post("/api/v1/quizzes/generate", json={"topic": "x", "num_questions": 50}).status_code == 422
     assert client.post("/api/v1/quizzes/generate", json={"topic": "x", "difficulty": "insane"}).status_code == 422

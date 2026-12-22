@@ -8,11 +8,12 @@ from fastapi import status
 from pymongo import ASCENDING, DESCENDING
 from pymongo.collection import Collection
 
-from apps.chat.llm import LLMError, llm_client
+from apps.chat.llm import LLMError, llm_client, preferences
 from apps.usage import service as usage
 from apps.chat.schemas import ChatSource
 from apps.documents.service import document_service
 from apps.retrieval.service import format_question_context, retrieval_service
+from apps.workspaces import service as workspaces
 from core.mongo import get_database
 from core.settings import settings
 
@@ -96,10 +97,11 @@ class ChatService:
         """Search the questions collection using vector search."""
         return await retrieval_service.search_questions(query, k=k)
 
-    def build_messages(self, message: str, context: str, history: List[dict]) -> List[dict]:
+    def build_messages(self, message: str, context: str, history: List[dict], instructions: str = "") -> List[dict]:
         """Assemble the chat turns sent to the LLM CLI."""
         messages = [
             {"role": "system", "content": TUTOR_SYSTEM_PROMPT},
+            *preferences(instructions),
             {"role": "context", "content": context or "No related material found."},
         ]
 
@@ -161,7 +163,8 @@ class ChatService:
                 content=content[:200] + "..." # Snippet
             ))
 
-        llm_messages = self.build_messages(message, "\n\n".join(context_parts), history)
+        llm_messages = self.build_messages(message, "\n\n".join(context_parts), history,
+                                           workspaces.instructions_for(user_id, workspace_id) if user_id else "")
         reply = await llm_client.complete(llm_messages, user_id=user_id, task="chat")
         return reply, sources
 

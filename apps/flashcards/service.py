@@ -8,11 +8,12 @@ from fastapi import status
 from pymongo import ASCENDING, DESCENDING, ReturnDocument
 from pymongo.collection import Collection
 
-from apps.chat.llm import LLMError, llm_client
+from apps.chat.llm import LLMError, llm_client, preferences
 from apps.flashcards.schedule import next_review
 from apps.usage import service as usage
 from apps.progress.service import progress_service
 from apps.retrieval.service import SourceBundle, retrieval_service
+from apps.workspaces import service as workspaces
 from core.mongo import get_database
 
 logger = logging.getLogger(__name__)
@@ -82,7 +83,8 @@ class FlashcardService:
         self.cards.create_index([("user_id", ASCENDING), ("source_question", ASCENDING)], unique=True,
                                 partialFilterExpression={"source_question": {"$exists": True}})
 
-    def build_messages(self, genre: str, topic: Optional[str], goal: Optional[str], mode: Optional[str], sources: str) -> List[dict]:
+    def build_messages(self, genre: str, topic: Optional[str], goal: Optional[str], mode: Optional[str], sources: str,
+                       instructions: str = "") -> List[dict]:
         mode_key = (mode or "adaptive").strip().lower()
         system = FLASHCARD_SYSTEM_PROMPT.format(
             count=DEFAULT_CARD_COUNT,
@@ -95,6 +97,7 @@ class FlashcardService:
             request.append(f"Learning goal: {goal}")
         return [
             {"role": "system", "content": system},
+            *preferences(instructions),
             {"role": "context", "content": sources},
             {"role": "user", "content": "\n".join(request)},
         ]
@@ -116,7 +119,8 @@ class FlashcardService:
             query = " ".join(part for part in (genre, topic, goal) if part)
             bundle = await retrieval_service.gather_sources(user_id, query, workspace_id=workspace_id)
         result, reply = await llm_client.complete_json(
-            self.build_messages(genre, topic, goal, mode, bundle.prompt_text), user_id=user_id, task="flashcards"
+            self.build_messages(genre, topic, goal, mode, bundle.prompt_text, workspaces.instructions_for(user_id, workspace_id)),
+            user_id=user_id, task="flashcards"
         )
 
         now = datetime.now(timezone.utc)

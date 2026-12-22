@@ -17,6 +17,7 @@ from apps.documents.schemas import (
     Question,
     QuestionUploadResponse,
 )
+from apps.workspaces import service as workspaces
 from apps.workspaces.deps import current_workspace
 from core.middleware import verify_token
 from core.auth_dependencies import require_admin
@@ -314,6 +315,25 @@ async def get_document_chunks(
         chunks=chunks,
         total=len(chunks)
     )
+
+
+class DocumentMoveRequest(BaseModel):
+    workspace_id: str
+
+
+@router.post("/{document_id}/move", summary="Move a document and its chunks to another of your workspaces")
+async def move_document(document_id: str, payload: DocumentMoveRequest, user_data: dict = Depends(verify_token)):
+    user_id = user_data["uid"]
+    target = workspaces.get_owned(user_id, payload.workspace_id)
+    if not target or target.get("archived"):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Workspace not found.")
+    moved = document_service.db.metadata.update_one(
+        {"id": document_id, "user_id": user_id}, {"$set": {"workspace_id": target["id"]}})
+    if moved.matched_count == 0:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
+    # Chats, cards and quizzes made from it stay put; their citations still open it by id
+    document_service.collection.update_many({"document_id": document_id}, {"$set": {"workspace_id": target["id"]}})
+    return {"id": document_id, "workspace_id": target["id"]}
 
 
 @router.delete(

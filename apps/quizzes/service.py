@@ -8,11 +8,12 @@ from fastapi import status
 from pymongo import ASCENDING, DESCENDING
 from pymongo.collection import Collection
 
-from apps.chat.llm import LLMError, llm_client
+from apps.chat.llm import LLMError, llm_client, preferences
 from apps.flashcards.service import flashcard_service
 from apps.usage import service as usage
 from apps.progress.service import progress_service
 from apps.retrieval.service import SourceBundle, retrieval_service
+from apps.workspaces import service as workspaces
 from core.mongo import get_database
 
 logger = logging.getLogger(__name__)
@@ -133,7 +134,8 @@ class QuizService:
         self.attempts.create_index([("quiz_id", ASCENDING), ("created_at", DESCENDING)])
         self.attempts.create_index([("user_id", ASCENDING), ("created_at", DESCENDING)])
 
-    def build_messages(self, topic: str, subject: Optional[str], difficulty: str, count: int, sources: str) -> List[dict]:
+    def build_messages(self, topic: str, subject: Optional[str], difficulty: str, count: int, sources: str,
+                       instructions: str = "") -> List[dict]:
         system = QUIZ_SYSTEM_PROMPT.format(
             count=count,
             difficulty=difficulty,
@@ -142,6 +144,7 @@ class QuizService:
         request = f"Topic: {topic}" + (f"\nSubject: {subject}" if subject else "")
         return [
             {"role": "system", "content": system},
+            *preferences(instructions),
             {"role": "context", "content": sources},
             {"role": "user", "content": request},
         ]
@@ -151,7 +154,9 @@ class QuizService:
         query = f"{subject} {topic}" if subject else topic
         bundle = await retrieval_service.gather_sources(user_id, query, workspace_id=workspace_id)
         result, reply = await llm_client.complete_json(
-            self.build_messages(topic, subject, difficulty, num_questions, bundle.prompt_text), user_id=user_id, task="quizzes"
+            self.build_messages(topic, subject, difficulty, num_questions, bundle.prompt_text,
+                                workspaces.instructions_for(user_id, workspace_id)),
+            user_id=user_id, task="quizzes"
         )
 
         questions = []

@@ -71,6 +71,11 @@ def get_owned(user_id: str, workspace_id: str) -> Optional[dict]:
     return _workspaces().find_one({"id": workspace_id, "user_id": user_id})
 
 
+def instructions_for(user_id: str, workspace_id: Optional[str]) -> str:
+    ws = get_owned(user_id, workspace_id) if workspace_id else None
+    return (ws or {}).get("instructions") or ""
+
+
 def list_for(user_id: str) -> List[dict]:
     get_default(user_id)
     return [_out(w) for w in _workspaces().find({"user_id": user_id}).sort([("is_default", -1), ("created_at", ASCENDING)])]
@@ -131,4 +136,26 @@ def delete(user_id: str, workspace_id: str) -> None:
         raise WorkspaceError("General can't be deleted.")
     if not ws["archived"]:
         raise WorkspaceError("Archive the workspace before deleting it.", status.HTTP_409_CONFLICT)
+    _delete_contents(user_id, workspace_id)
+    # Last, so a failure part-way leaves an archived workspace the student can delete again
     _workspaces().delete_one({"id": workspace_id})
+
+
+def _delete_contents(user_id: str, workspace_id: str) -> None:
+    """Everything in the workspace. Usage records stay for spending history."""
+    from apps.documents.service import document_service
+    db, scope = get_database(), {"user_id": user_id, "workspace_id": workspace_id}
+
+    def ids(coll, field="id"):
+        return [d[field] for d in coll.find(scope, {field: 1})]
+
+    doc_ids = ids(document_service.db.metadata)
+    document_service.collection.delete_many({"document_id": {"$in": doc_ids}})
+    document_service.collection.delete_many(scope)
+    document_service.db.metadata.delete_many(scope)
+    db["chat_messages"].delete_many({"session_id": {"$in": ids(db["chat_sessions"])}})
+    db["chat_sessions"].delete_many(scope)
+    db["quiz_attempts"].delete_many({"quiz_id": {"$in": ids(db["quizzes"])}})
+    db["quizzes"].delete_many(scope)
+    db["flashcards"].delete_many(scope)
+    db["exam_plans"].delete_many(scope)
