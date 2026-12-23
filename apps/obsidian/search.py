@@ -27,11 +27,11 @@ def forget_link(link_id: str) -> None:
 
 async def update(link: dict) -> bool:
     """Index pages that changed since last time. True if some are still waiting."""
-    from apps.documents.routes import index_pages
     # Read again: the student may have switched it off since this request started
     current = get_database()["obsidian_links"].find_one({"id": link["id"]})
     if not current or not current["tutor"]:
         return False
+    from apps.documents.routes import index_pages
     indexed = {n["page_id"]: n.get("indexed") for n in _notes().find({"link_id": link["id"]})}
     pages = get_database()["notebook_pages"].find({"id": {"$in": list(indexed)}, "user_id": link["user_id"], "deleted_at": None},
                                                   {"id": 1, "version": 1})
