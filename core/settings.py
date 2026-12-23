@@ -64,6 +64,13 @@ class Settings(BaseSettings):
     limit_quizzes_per_day: int = 5
     limit_notebook_per_day: int = 30
 
+    # Gmail connection. Left empty, the Integrations page shows Gmail as not available
+    google_client_id: str = ""
+    google_client_secret: str = ""
+    google_redirect_uri: str = ""
+    # Fernet key that encrypts stored Google tokens. Changing it makes everyone reconnect
+    integrations_key: str = ""
+
     max_file_size_mb: int = 20
     max_documents_per_user: int = 50
     max_uploads_per_day: int = 10

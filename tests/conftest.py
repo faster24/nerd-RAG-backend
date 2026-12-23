@@ -36,6 +36,7 @@ def test_db():
         "apps.notebook.threads.get_database",
         "apps.calendar.service.get_database",
         "apps.calendar.layers.get_database",
+        "apps.integrations.service.get_database",
         "apps.workspaces.service.get_database",
         "scripts.migrate_workspaces.get_database",
     ]
