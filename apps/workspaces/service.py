@@ -147,6 +147,9 @@ def _delete_contents(user_id: str, workspace_id: str) -> None:
     from apps.documents.service import document_service
     db, scope = get_database(), {"user_id": user_id, "workspace_id": workspace_id}
 
+    from apps.obsidian import service as obsidian
+    obsidian.forget_workspace(user_id, workspace_id)
+
     def ids(coll, field="id"):
         return [d[field] for d in coll.find(scope, {field: 1})]
 

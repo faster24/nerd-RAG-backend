@@ -34,7 +34,10 @@ def _existing_docs(user_id: str, favorites: List[dict]) -> Set[str]:
     ids = {s["doc_id"] for f in favorites for s in f["sources"] if s.get("doc_id")}
     if not ids:
         return set()
-    return {d["id"] for d in document_service.db.metadata.find({"id": {"$in": list(ids)}, "user_id": user_id}, {"id": 1})}
+    query = {"id": {"$in": list(ids)}, "user_id": user_id}
+    # A source can also be a synced notebook page
+    return {d["id"] for coll, extra in ((document_service.db.metadata, {}), (get_database()["notebook_pages"], {"deleted_at": None}))
+            for d in coll.find({**query, **extra}, {"id": 1})}
 
 
 def _out(favorite: dict, existing: Set[str], full: bool) -> dict:

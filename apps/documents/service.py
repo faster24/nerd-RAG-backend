@@ -217,7 +217,12 @@ class DocumentService:
         ids = [doc_id for doc_id in doc_ids if doc_id]
         if not ids:
             return {}
-        return {d["id"]: d["filename"] for d in self.db.metadata.find({"id": {"$in": ids}}, {"id": 1, "filename": 1})}
+        names = {d["id"]: d["filename"] for d in self.db.metadata.find({"id": {"$in": ids}}, {"id": 1, "filename": 1})}
+        # Notes synced from Obsidian are notebook pages, searched like documents
+        pages = [i for i in ids if i.startswith("page_")]
+        if pages:
+            names.update({p["id"]: p["title"] or "Untitled" for p in self.db["notebook_pages"].find({"id": {"$in": pages}}, {"id": 1, "title": 1})})
+        return names
 
     async def get_document(self, doc_id: str) -> Optional[DocumentMetadata]:
         data = self.db.metadata.find_one({"id": doc_id})

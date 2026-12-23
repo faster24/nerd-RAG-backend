@@ -39,6 +39,9 @@ def test_db():
         "apps.integrations.service.get_database",
         "apps.mail.findings.get_database",
         "apps.mail.assistant.get_database",
+        "apps.obsidian.service.get_database",
+        "apps.obsidian.sync.get_database",
+        "apps.obsidian.search.get_database",
         "apps.workspaces.service.get_database",
         "scripts.migrate_workspaces.get_database",
     ]

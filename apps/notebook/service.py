@@ -51,7 +51,9 @@ def _iso(value: Optional[datetime]) -> Optional[str]:
 
 
 def _summary(page: dict) -> dict:
-    out = {k: page.get(k) for k in ("id", "workspace_id", "parent_id", "title", "preview", "icon", "cover", "pinned", "version")}
+    out = {k: page.get(k) for k in ("id", "workspace_id", "parent_id", "title", "preview", "icon", "cover", "pinned", "version", "read_only_reason")}
+    # Kept in step with an Obsidian note
+    out["obsidian"] = bool(page.get("obsidian"))
     return {**out, **{k: _iso(page.get(k)) for k in ("created_at", "updated_at", "deleted_at")}}
 
 
@@ -163,13 +165,17 @@ def save_content(user_id: str, page_id: str, title: str, content: dict, base_ver
     fields = _content_fields(title, content)
     # The version is checked and raised in one step, so two saves from the same version can't both win
     page = _pages().find_one_and_update(
-        {"id": page_id, "user_id": user_id, "version": base_version, "deleted_at": None},
+        # A synced note the notebook can't hold exactly: saving it here would damage the file in Obsidian
+        {"id": page_id, "user_id": user_id, "version": base_version, "deleted_at": None, "read_only_reason": None},
         {"$set": {**fields, "updated_at": datetime.now(timezone.utc)}, "$inc": {"version": 1}},
         return_document=ReturnDocument.AFTER,
     )
     if page:
         return _summary(page)
-    if _owned(user_id, page_id).get("deleted_at"):
+    current = _owned(user_id, page_id)
+    if current.get("read_only_reason"):
+        raise NotebookError(f"This page can only be edited in Obsidian. {current['read_only_reason']}", status.HTTP_403_FORBIDDEN)
+    if current.get("deleted_at"):
         raise NotebookError("This page is in Trash. Restore it to keep editing.", status.HTTP_404_NOT_FOUND)
     raise NotebookError("This page was changed somewhere else.", status.HTTP_409_CONFLICT)
 
@@ -198,6 +204,9 @@ def trash(user_id: str, page_id: str) -> None:
     _pages().update_many({"user_id": user_id, "parent_id": page_id, "deleted_at": None},
                          {"$set": {"parent_id": page.get("parent_id")}})
     _pages().update_one({"id": page_id}, {"$set": {"deleted_at": datetime.now(timezone.utc)}})
+    if page.get("obsidian"):
+        from apps.obsidian import search
+        search.forget_page(page_id)  # the tutor stops using it now, not at the next sync
 
 
 def restore(user_id: str, page_id: str) -> dict:

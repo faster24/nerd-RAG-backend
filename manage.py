@@ -36,6 +36,8 @@ from apps.mail import assistant as mail_assistant
 from apps.mail import findings as mail_findings
 from apps.integrations.routes import router as integrations_router
 from apps.integrations import service as integration_service
+from apps.obsidian.routes import router as obsidian_router
+from apps.obsidian import service as obsidian_service
 from apps.workspaces.routes import router as workspaces_router
 from apps.workspaces import service as workspace_service
 import logging
@@ -71,6 +73,7 @@ async def lifespan(app: FastAPI):
         integration_service.ensure_indexes()
         mail_findings.ensure_indexes()
         mail_assistant.ensure_indexes()
+        obsidian_service.ensure_indexes()
         workspace_service.ensure_indexes()
     except Exception as e:
         logger.error(f"Failed to create database indexes: {e}")
@@ -115,6 +118,7 @@ app.include_router(notebook_ai_router)
 app.include_router(calendar_router)
 app.include_router(integrations_router)
 app.include_router(mail_router)
+app.include_router(obsidian_router)
 app.include_router(workspaces_router)
 
 
