@@ -121,7 +121,7 @@ def test_a_changed_key_asks_to_reconnect(g, monkeypatch):
 def test_disconnecting_deletes_only_this_students_mail_data(g):
     _connect(g)
     for name in ("mail_findings", "mail_actions"):
-        g["db"][name].insert_many([{"user_id": "user_a"}, {"user_id": "user_b"}])
+        g["db"][name].insert_many([{"id": u, "user_id": u} for u in ("user_a", "user_b")])
     g["revoke"].return_value = False
     assert client.delete(f"{I}/gmail").json() == {"revoked": False}
     assert g["db"]["integrations"].count_documents({}) == 0

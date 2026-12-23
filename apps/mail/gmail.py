@@ -206,7 +206,8 @@ class Mailbox:
         return (await self._call("POST", "/labels", json={"name": name}))["id"]
 
     async def modify(self, mail_id: str, add: List[str], remove: List[str]) -> None:
-        await self._call("POST", f"/messages/{mail_id}/modify", json={"addLabelIds": add, "removeLabelIds": remove})
+        # Mail deleted in the meantime has nothing left to change
+        await self._call("POST", f"/messages/{mail_id}/modify", missing_ok=True, json={"addLabelIds": add, "removeLabelIds": remove})
 
     async def create_draft(self, message: dict) -> None:
         await self._call("POST", "/drafts", json={"message": message})

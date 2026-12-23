@@ -31,6 +31,9 @@ from apps.notebook.ai_routes import router as notebook_ai_router
 from apps.notebook import threads as notebook_threads
 from apps.calendar.routes import router as calendar_router
 from apps.calendar import service as calendar_service
+from apps.mail.routes import router as mail_router
+from apps.mail import assistant as mail_assistant
+from apps.mail import findings as mail_findings
 from apps.integrations.routes import router as integrations_router
 from apps.integrations import service as integration_service
 from apps.workspaces.routes import router as workspaces_router
@@ -66,6 +69,8 @@ async def lifespan(app: FastAPI):
         notebook_threads.ensure_indexes()
         calendar_service.ensure_indexes()
         integration_service.ensure_indexes()
+        mail_findings.ensure_indexes()
+        mail_assistant.ensure_indexes()
         workspace_service.ensure_indexes()
     except Exception as e:
         logger.error(f"Failed to create database indexes: {e}")
@@ -109,6 +114,7 @@ app.include_router(favorites_router)
 app.include_router(notebook_ai_router)
 app.include_router(calendar_router)
 app.include_router(integrations_router)
+app.include_router(mail_router)
 app.include_router(workspaces_router)
 
 

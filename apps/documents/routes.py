@@ -78,6 +78,21 @@ def _chunking_for(user_data: dict, chunk_size: int, chunk_overlap: int) -> Optio
     return ChunkingConfig(chunk_size=chunk_size, chunk_overlap=chunk_overlap)
 
 
+async def index_pages(doc_id: str, user_id: str, pages: List[tuple], chunk_size: int, chunk_overlap: int, *,
+                      workspace_id: str) -> int:
+    """Chunk, embed and save (page number, text) pairs. Returns the number of chunks."""
+    # PDFs are chunked page by page so every chunk can cite its page; chunks never span pages
+    chunks, chunk_pages = [], []
+    for page_number, text in pages:
+        for chunk in chunk_text(text, chunk_size=chunk_size, chunk_overlap=chunk_overlap):
+            chunks.append(chunk)
+            chunk_pages.append(page_number)
+    if chunks:
+        await document_service.save_chunks(doc_id, user_id, chunks, embed_texts(chunks), pages=chunk_pages,
+                                           workspace_id=workspace_id)
+    return len(chunks)
+
+
 async def process_document(
     user_id: str,
     file: UploadFile,
@@ -123,7 +138,6 @@ async def process_document(
             DocumentStatus.PROCESSING
         )
         
-        # PDFs are chunked page by page so every chunk can cite its page; chunks never span pages
         if file_type == DocumentType.PDF:
             pages = list(enumerate(extract_pdf_pages(file_content), 1))
         else:
@@ -131,23 +145,12 @@ async def process_document(
         if not any(text.strip() for _, text in pages):
             raise EmptyDocumentError()
 
-        chunks, chunk_pages = [], []
-        for page_number, text in pages:
-            for chunk in chunk_text(text, chunk_size=chunk_size, chunk_overlap=chunk_overlap):
-                chunks.append(chunk)
-                chunk_pages.append(page_number)
+        chunks_count = await index_pages(metadata.id, user_id, pages, chunk_size, chunk_overlap, workspace_id=workspace_id)
 
-        if chunks:
-            embeddings = embed_texts(chunks)
-            await document_service.save_chunks(metadata.id, user_id, chunks, embeddings, pages=chunk_pages,
-                                               workspace_id=workspace_id)
-        else:
-            embeddings = []
-        
         await document_service.update_document_status(
             metadata.id,
             DocumentStatus.COMPLETED,
-            chunks_count=len(chunks)
+            chunks_count=chunks_count
         )
         usage.record(user_id, "upload", mode="upload", counted=True)
         
