@@ -53,6 +53,8 @@ class Settings(BaseSettings):
     llm_model_flashcards: str = ""
     llm_model_quizzes: str = ""
     llm_model_notebook: str = ""
+    llm_model_mail: str = ""
+    llm_model_mail_check: str = ""
     # Optional USD prices per million tokens for models LiteLLM can't price:
     # {"<model>": {"input_per_mtok": 1.0, "output_per_mtok": 5.0}}
     llm_price_overrides_json: str = ""
@@ -63,6 +65,9 @@ class Settings(BaseSettings):
     limit_flashcards_per_day: int = 5
     limit_quizzes_per_day: int = 5
     limit_notebook_per_day: int = 30
+    limit_mail_per_day: int = 20
+    # AI calls that look for events in new mail; each reads up to 15 mails
+    limit_mail_check_per_day: int = 20
 
     # Gmail connection. Left empty, the Integrations page shows Gmail as not available
     google_client_id: str = ""

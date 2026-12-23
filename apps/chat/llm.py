@@ -23,10 +23,16 @@ logger = logging.getLogger(__name__)
 CLAUDE_ARGV = ["claude", "-p", "--output-format", "text", "--tools", "",
                "--strict-mcp-config", "--no-session-persistence", "--setting-sources", ""]
 LOGIN_COMMAND = "claude auth login"
-TASKS = ("chat", "flashcards", "quizzes", "notebook")
+TASKS = ("chat", "flashcards", "quizzes", "notebook", "mail", "mail_check")
+# Their replies can quote the student's mail, so a failed one is logged by length only
+_PRIVATE_TASKS = ("mail", "mail_check")
 # Word boundaries keep status codes from matching digits inside log timestamps
 _LOGIN_HINTS = re.compile(r"log ?in|log out|sign in|authenticat|unauthorized|\b401\b")
 _LIMIT_HINTS = re.compile(r"usage limit|rate limit|quota|\b429\b")
+
+
+def _loggable(text: str, task: str) -> str:
+    return f"({len(text)} characters, not logged)" if task in _PRIVATE_TASKS else text
 
 
 class LLMError(Exception):
@@ -137,7 +143,7 @@ class _GatedClient:
                                     timeout=settings.llm_generation_timeout_seconds)
         parsed = parse_json_object(reply.content)
         if parsed is None:
-            logger.error(f"LLM returned non-JSON content: {reply.content[:500]}")
+            logger.error(f"LLM returned non-JSON content: {_loggable(reply.content[:500], task)}")
             raise LLMError(
                 "The AI tutor returned an invalid response. Please try again.",
                 status.HTTP_502_BAD_GATEWAY,
@@ -173,7 +179,7 @@ class CliClient(_GatedClient):
 
         stdout, stderr = out.decode(errors="replace").strip(), err.decode(errors="replace").strip()
         if proc.returncode != 0 or not stdout:
-            logger.error(f"claude failed (exit {proc.returncode}): {stderr[-500:] or stdout[-500:]}")
+            logger.error(f"claude failed (exit {proc.returncode}): {_loggable(stderr[-500:] or stdout[-500:], task)}")
             raise _error_for_output(f"{stderr}\n{stdout}")
         return stdout, {"provider": "claude-code", "model": "claude-code"}
 
@@ -223,7 +229,7 @@ class ApiClient(_GatedClient):
             raise LLMError("The AI tutor took too long to respond. Please try again.")
         except Exception as e:
             # Auth, quota and outage errors are the operator's problem; never 401/403 to the student
-            logger.error(f"{model} call failed: {type(e).__name__}: {str(e)[:500]}")
+            logger.error(f"{model} call failed: {type(e).__name__}: {_loggable(str(e)[:500], task)}")
             raise LLMError("The AI tutor is unavailable right now. Please try again later.")
 
         content = (response.choices[0].message.content or "").strip()
