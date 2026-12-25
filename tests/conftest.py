@@ -25,6 +25,7 @@ def test_db():
         "apps.auth.service.get_database",
         "apps.chat.service.get_database",
         "apps.flashcards.service.get_database",
+        "apps.flashcards.decks.get_database",
         "apps.quizzes.service.get_database",
         "apps.progress.service.get_database",
         "apps.usage.service.get_database",

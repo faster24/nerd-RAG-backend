@@ -9,6 +9,7 @@ from pymongo import ASCENDING, DESCENDING, ReturnDocument
 from pymongo.collection import Collection
 
 from apps.chat.llm import LLMError, llm_client, preferences
+from apps.flashcards import decks
 from apps.flashcards.schedule import next_review
 from apps.usage import service as usage
 from apps.progress.service import progress_service
@@ -76,6 +77,7 @@ class FlashcardService:
         return get_database()["flashcards"]
 
     def ensure_indexes(self):
+        decks.ensure_indexes()
         self.cards.create_index([("card_id", ASCENDING)], unique=True)
         self.cards.create_index([("user_id", ASCENDING), ("created_at", DESCENDING)])
         self.cards.create_index([("user_id", ASCENDING), ("workspace_id", ASCENDING), ("due_day", ASCENDING)])
@@ -179,7 +181,41 @@ class FlashcardService:
         if not old:
             raise FlashcardNotFound(card_ids)
         previous = "\n\n".join(f"Question: {c['question']}\nAnswer: {c['answer']}\n{c['explanation']}".strip() for c in old)
-        return await self.generate(user_id, old[0]["genre"], old[0].get("topic"), workspace_id=old[0]["workspace_id"], previous=previous)
+        return await self.generate(user_id, old[0]["genre"], old[0].get("topic"), workspace_id=old[0]["workspace_id"], previous=previous,
+                                   extra={"deck_id": old[0]["deck_id"]} if old[0].get("deck_id") else None)
+
+    def write(self, user_id: str, workspace_id: str, question: str, answer: str, explanation: str, deck_id: Optional[str]) -> dict:
+        """A card in the student's own words. Uses no AI."""
+        deck = decks.get(user_id, workspace_id, deck_id) if deck_id else decks.general(user_id, workspace_id)
+        card = {
+            "card_id": f"card_{uuid.uuid4().hex[:16]}", "user_id": user_id, "workspace_id": workspace_id, "deck_id": deck["id"],
+            "question": question, "answer": answer, "explanation": explanation, "written": True,
+            "concept_ids": [], "concept_tags": [], "citations": [], "genre": deck["name"], "topic": None,
+            "created_at": datetime.now(timezone.utc), "step": 0, "due_day": usage.local_day(usage.user_timezone(user_id)),
+        }
+        self.cards.insert_one(card)
+        return _card_out(card)
+
+    def edit(self, user_id: str, card_id: str, changes: dict) -> dict:
+        """Change a card's text or deck. Its review schedule stays."""
+        mine = {"card_id": card_id, "user_id": user_id}
+        card = self.cards.find_one(mine)
+        if not card:
+            raise FlashcardNotFound(card_id)
+        if "deck_id" in changes:
+            decks.get(user_id, card.get("workspace_id"), changes["deck_id"])
+        changes = {k: v for k, v in changes.items() if card.get(k) != v}
+        if not card.get("written") and changes.keys() - {"deck_id"}:
+            changes["edited"] = True
+        if changes:
+            card = self.cards.find_one_and_update(mine, {"$set": changes}, return_document=ReturnDocument.AFTER)
+            if not card:
+                raise FlashcardNotFound(card_id)
+        return _card_out(card)
+
+    def delete(self, user_id: str, card_id: str) -> None:
+        if not self.cards.delete_one({"card_id": card_id, "user_id": user_id}).deleted_count:
+            raise FlashcardNotFound(card_id)
 
     async def review(self, user_id: str, card_id: str, result: str, tz: Optional[str] = None) -> dict:
         current = self.cards.find_one({"card_id": card_id, "user_id": user_id}, {"step": 1, "cap_day": 1})
@@ -228,16 +264,27 @@ class FlashcardService:
             upsert=True,
         )
 
-    async def due_cards(self, user_id: str, limit: int, workspace_id: str) -> tuple:
+    async def due_cards(self, user_id: str, limit: int, workspace_id: str, deck_id: Optional[str] = None) -> tuple:
         """Cards due today or earlier, oldest first. Cards made before scheduling existed have no due day: due now."""
         today = usage.local_day(usage.user_timezone(user_id))
         query = {"user_id": user_id, "workspace_id": workspace_id, "$or": [{"due_day": {"$lte": today}}, {"due_day": None}]}
+        decks.sort_cards(user_id, workspace_id)
+        if deck_id:
+            query["deck_id"] = deck_id
         docs = self.cards.find(query).sort([("due_day", ASCENDING), ("created_at", ASCENDING)]).limit(limit)
         return [_card_out(d) for d in docs], self.cards.count_documents(query)
 
-    async def list_cards(self, user_id: str, limit: int, workspace_id: str) -> tuple:
+    async def list_cards(self, user_id: str, limit: int, workspace_id: str, deck_id: Optional[str] = None,
+                         q: str = "", skip: int = 0) -> tuple:
+        decks.sort_cards(user_id, workspace_id)
         query = {"user_id": user_id, "workspace_id": workspace_id}
-        docs = self.cards.find(query).sort("created_at", DESCENDING).limit(limit)
+        if deck_id:
+            query["deck_id"] = deck_id
+        if q.strip():
+            text = {"$regex": re.escape(q.strip()), "$options": "i"}
+            query["$or"] = [{"question": text}, {"answer": text}]
+        # A set shares one creation time, so _id keeps the order the same from page to page
+        docs = self.cards.find(query).sort([("created_at", DESCENDING), ("_id", DESCENDING)]).skip(skip).limit(limit)
         return [_card_out(d) for d in docs], self.cards.count_documents(query)
 
 

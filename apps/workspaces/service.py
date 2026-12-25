@@ -162,6 +162,7 @@ def _delete_contents(user_id: str, workspace_id: str) -> None:
     db["quiz_attempts"].delete_many({"quiz_id": {"$in": ids(db["quizzes"])}})
     db["quizzes"].delete_many(scope)
     db["flashcards"].delete_many(scope)
+    db["flashcard_decks"].delete_many(scope)
     db["exam_plans"].delete_many(scope)
     db["notebook_pages"].delete_many(scope)
     db["notebook_favorites"].delete_many(scope)

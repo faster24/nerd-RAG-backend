@@ -1,7 +1,11 @@
 from datetime import datetime
-from typing import List, Literal, Optional
+from typing import Annotated, List, Literal, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
+
+Question = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
+Answer = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=4000)]
+Explanation = Annotated[str, StringConstraints(strip_whitespace=True, max_length=4000)]
 
 
 class FlashcardCitation(BaseModel):
@@ -26,6 +30,42 @@ class Flashcard(BaseModel):
     created_at: datetime
     # Spaced repetition: the student's local day this card is next due (None = due now)
     due_day: Optional[str] = None
+    # None until the card is first listed, which is when it's sorted into a deck
+    deck_id: Optional[str] = None
+    # The student changed the text of a card they didn't write, so its sources may no longer match
+    edited: bool = False
+
+
+class FlashcardWriteRequest(BaseModel):
+    question: Question
+    answer: Answer
+    explanation: Explanation = ""
+    # General if none is named
+    deck_id: Optional[str] = Field(default=None, max_length=64)
+    tz: Optional[str] = Field(default=None, max_length=64)
+
+
+class FlashcardEditRequest(BaseModel):
+    question: Optional[Question] = None
+    answer: Optional[Answer] = None
+    explanation: Optional[Explanation] = None
+    deck_id: Optional[str] = Field(default=None, max_length=64)
+
+
+class DeckRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=60)
+
+
+class Deck(BaseModel):
+    id: str
+    name: str
+    is_general: bool
+    total: int
+    due: int
+
+
+class DeckListResponse(BaseModel):
+    decks: List[Deck]
 
 
 class FlashcardGenerateRequest(BaseModel):
@@ -37,6 +77,8 @@ class FlashcardGenerateRequest(BaseModel):
     mode: Optional[str] = Field(default=None, max_length=50)
     # Notebook text the cards must be about
     text: str = Field(default="", max_length=8000)
+    # Where the cards go; General if none is named
+    deck_id: Optional[str] = Field(default=None, max_length=64)
     # Browser IANA timezone, so daily missions and streaks follow the learner's calendar day
     tz: Optional[str] = Field(default=None, max_length=64)
 

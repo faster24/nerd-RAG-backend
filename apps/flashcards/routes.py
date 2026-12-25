@@ -4,7 +4,13 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from apps.chat.llm import LLMError
 from apps.usage import service as usage
+from apps.flashcards import decks
 from apps.flashcards.schemas import (
+    Deck,
+    DeckListResponse,
+    DeckRequest,
+    FlashcardEditRequest,
+    FlashcardWriteRequest,
     FlashcardAnotherRequest,
     FlashcardDueResponse,
     Flashcard,
@@ -26,6 +32,10 @@ router = APIRouter(prefix="/api/v1/flashcards", tags=["Flashcards"])
 
 def _not_found() -> HTTPException:
     return HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Flashcard not found")
+
+
+def _deck_error(e: decks.DeckError) -> HTTPException:
+    return HTTPException(status_code=e.status_code, detail=e.message)
 
 
 async def _create(user_id: str, tz, making) -> FlashcardGenerateResponse:
@@ -53,6 +63,12 @@ async def generate_flashcards(
     payload: FlashcardGenerateRequest,
     user_data: dict = Depends(current_workspace),
 ):
+    if payload.deck_id:
+        # Before the AI call, so a wrong deck doesn't cost a daily set
+        try:
+            decks.get(user_data["uid"], user_data["workspace_id"], payload.deck_id)
+        except decks.DeckError as e:
+            raise _deck_error(e)
     return await _create(user_data["uid"], payload.tz, flashcard_service.generate(
         user_data["uid"],
         payload.genre.strip(),
@@ -61,6 +77,7 @@ async def generate_flashcards(
         (payload.mode or "").strip() or None,
         workspace_id=user_data["workspace_id"],
         notes=payload.text.strip(),
+        extra={"deck_id": payload.deck_id} if payload.deck_id else None,
     ))
 
 
@@ -85,9 +102,10 @@ async def flashcard_set(ids: str = Query(max_length=600), user_data: dict = Depe
 )
 async def due_flashcards(
     limit: int = Query(50, ge=1, le=200),
+    deck_id: str = Query("", max_length=64),
     user_data: dict = Depends(current_workspace),
 ):
-    cards, total = await flashcard_service.due_cards(user_data["uid"], limit, user_data["workspace_id"])
+    cards, total = await flashcard_service.due_cards(user_data["uid"], limit, user_data["workspace_id"], deck_id)
     return FlashcardDueResponse(cards=[Flashcard(**c) for c in cards], due_total=total)
 
 
@@ -95,13 +113,16 @@ async def due_flashcards(
     "",
     response_model=FlashcardListResponse,
     summary="List saved flashcards",
-    description="List the current user's generated flashcards, newest first.",
+    description="List the current user's flashcards, newest first, optionally from one deck or matching some text.",
 )
 async def list_flashcards(
     limit: int = Query(50, ge=1, le=200),
+    skip: int = Query(0, ge=0, le=1_000_000),
+    deck_id: str = Query("", max_length=64),
+    q: str = Query("", max_length=200),
     user_data: dict = Depends(current_workspace),
 ):
-    cards, total = await flashcard_service.list_cards(user_data["uid"], limit, user_data["workspace_id"])
+    cards, total = await flashcard_service.list_cards(user_data["uid"], limit, user_data["workspace_id"], deck_id, q, skip)
     return FlashcardListResponse(cards=[Flashcard(**c) for c in cards], total=total)
 
 
@@ -114,5 +135,62 @@ async def list_flashcards(
 async def review_flashcard(card_id: str, payload: FlashcardReviewRequest, user_data: dict = Depends(verify_token)):
     try:
         return FlashcardReviewResponse(**await flashcard_service.review(user_data["uid"], card_id, payload.result, payload.tz))
+    except FlashcardNotFound:
+        raise _not_found()
+
+
+@router.post("", response_model=Flashcard, status_code=status.HTTP_201_CREATED, summary="Write your own flashcard")
+async def write_flashcard(payload: FlashcardWriteRequest, user_data: dict = Depends(current_workspace)):
+    try:
+        usage.remember_timezone(user_data["uid"], payload.tz)
+        return Flashcard(**flashcard_service.write(user_data["uid"], user_data["workspace_id"], payload.question,
+                                                   payload.answer, payload.explanation, payload.deck_id))
+    except decks.DeckError as e:
+        raise _deck_error(e)
+
+
+@router.get("/decks", response_model=DeckListResponse, summary="List decks with their card and due counts")
+async def list_decks(user_data: dict = Depends(current_workspace)):
+    return DeckListResponse(decks=[Deck(**d) for d in decks.list_for(user_data["uid"], user_data["workspace_id"])])
+
+
+@router.post("/decks", response_model=Deck, status_code=status.HTTP_201_CREATED, summary="Create a deck")
+async def create_deck(payload: DeckRequest, user_data: dict = Depends(current_workspace)):
+    try:
+        return Deck(**decks.create(user_data["uid"], user_data["workspace_id"], payload.name))
+    except decks.DeckError as e:
+        raise _deck_error(e)
+
+
+@router.patch("/decks/{deck_id}", status_code=status.HTTP_204_NO_CONTENT, summary="Rename a deck")
+async def rename_deck(deck_id: str, payload: DeckRequest, user_data: dict = Depends(current_workspace)):
+    try:
+        decks.rename(user_data["uid"], user_data["workspace_id"], deck_id, payload.name)
+    except decks.DeckError as e:
+        raise _deck_error(e)
+
+
+@router.delete("/decks/{deck_id}", status_code=status.HTTP_204_NO_CONTENT, summary="Delete a deck and its cards")
+async def delete_deck(deck_id: str, user_data: dict = Depends(current_workspace)):
+    try:
+        decks.delete(user_data["uid"], user_data["workspace_id"], deck_id)
+    except decks.DeckError as e:
+        raise _deck_error(e)
+
+
+@router.patch("/{card_id}", response_model=Flashcard, summary="Edit a flashcard or move it to another deck")
+async def edit_flashcard(card_id: str, payload: FlashcardEditRequest, user_data: dict = Depends(verify_token)):
+    try:
+        return Flashcard(**flashcard_service.edit(user_data["uid"], card_id, payload.model_dump(exclude_none=True)))
+    except FlashcardNotFound:
+        raise _not_found()
+    except decks.DeckError as e:
+        raise _deck_error(e)
+
+
+@router.delete("/{card_id}", status_code=status.HTTP_204_NO_CONTENT, summary="Delete a flashcard")
+async def delete_flashcard(card_id: str, user_data: dict = Depends(verify_token)):
+    try:
+        flashcard_service.delete(user_data["uid"], card_id)
     except FlashcardNotFound:
         raise _not_found()
