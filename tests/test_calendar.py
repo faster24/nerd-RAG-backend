@@ -272,10 +272,10 @@ def test_layers_show_this_workspace_only(cal):
         db["xp_events"].insert_one({"user_id": "user_a", "type": "review", "ref": tag, "day": day(-1), "meta": {"card_id": f"{tag}0"}})
     r = client.get(f"{C}/layers", params={"from": day(-10), "to": day(10)}, headers={"X-Workspace-Id": ws})
     assert r.json() == {
-        "homework": [], "exams": [{"day": day(5), "name": "Exam a"}], "due": [{"day": today, "count": 3}, {"day": day(3), "count": 1}],
+        "homework": [], "tasks": [], "exams": [{"day": day(5), "name": "Exam a"}], "due": [{"day": today, "count": 3}, {"day": day(3), "count": 1}],
         "quizzes": [{"day": day(-1), "quiz_id": "qa", "title": "Quiz a", "percentage": 80.0}], "reviewed": [{"day": day(-1), "count": 1}]}
     r = client.get(f"{C}/layers", params={"from": day(1), "to": day(2)}, headers={"X-Workspace-Id": ws})
-    assert r.json() == {"homework": [], "exams": [], "due": [], "quizzes": [], "reviewed": []}
+    assert r.json() == {"homework": [], "tasks": [], "exams": [], "due": [], "quizzes": [], "reviewed": []}
 
 
 # --- Reminders -------------------------------------------------------------------

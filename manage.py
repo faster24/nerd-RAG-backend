@@ -36,6 +36,8 @@ from apps.mail import assistant as mail_assistant
 from apps.mail import findings as mail_findings
 from apps.classroom.routes import router as classroom_router
 from apps.classroom import service as classroom_service
+from apps.tasks.routes import router as tasks_router
+from apps.tasks import service as task_service
 from apps.integrations.routes import router as integrations_router
 from apps.integrations import service as integration_service
 from apps.obsidian.routes import router as obsidian_router
@@ -74,6 +76,7 @@ async def lifespan(app: FastAPI):
         calendar_service.ensure_indexes()
         integration_service.ensure_indexes()
         classroom_service.ensure_indexes()
+        task_service.ensure_indexes()
         mail_findings.ensure_indexes()
         mail_assistant.ensure_indexes()
         obsidian_service.ensure_indexes()
@@ -121,6 +124,7 @@ app.include_router(notebook_ai_router)
 app.include_router(calendar_router)
 app.include_router(integrations_router)
 app.include_router(classroom_router)
+app.include_router(tasks_router)
 app.include_router(mail_router)
 app.include_router(obsidian_router)
 app.include_router(workspaces_router)
