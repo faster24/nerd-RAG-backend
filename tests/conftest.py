@@ -38,6 +38,7 @@ def test_db():
         "apps.calendar.service.get_database",
         "apps.calendar.layers.get_database",
         "apps.integrations.service.get_database",
+        "apps.classroom.service.get_database",
         "apps.mail.findings.get_database",
         "apps.mail.assistant.get_database",
         "apps.obsidian.service.get_database",

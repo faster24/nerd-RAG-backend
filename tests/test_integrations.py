@@ -38,7 +38,7 @@ def _state(organise=False):
 
 
 def _finish(state):
-    return client.post(f"{I}/gmail/callback", json={"state": state, "code": "CODE"})
+    return client.post(f"{I}/callback", json={"state": state, "code": "CODE"})
 
 
 def _connect(g, organise=False):
@@ -115,7 +115,7 @@ def test_a_changed_key_asks_to_reconnect(g, monkeypatch):
     monkeypatch.setattr(settings, "integrations_key", Fernet.generate_key().decode())
     with pytest.raises(google.IntegrationError):
         asyncio.run(service.access_token("user_a"))
-    assert client.delete(f"{I}/gmail").json() == {"revoked": False}
+    assert client.delete(f"{I}/gmail").json() == {"revoked": False, "shared": False}
 
 
 def test_disconnecting_deletes_only_this_students_mail_data(g):
@@ -123,7 +123,7 @@ def test_disconnecting_deletes_only_this_students_mail_data(g):
     for name in ("mail_findings", "mail_actions"):
         g["db"][name].insert_many([{"id": u, "user_id": u} for u in ("user_a", "user_b")])
     g["revoke"].return_value = False
-    assert client.delete(f"{I}/gmail").json() == {"revoked": False}
+    assert client.delete(f"{I}/gmail").json() == {"revoked": False, "shared": False}
     assert g["db"]["integrations"].count_documents({}) == 0
     for name in ("mail_findings", "mail_actions"):
         assert [d["user_id"] for d in g["db"][name].find()] == ["user_b"]

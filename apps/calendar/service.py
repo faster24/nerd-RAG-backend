@@ -10,6 +10,7 @@ from pymongo import ASCENDING, ReturnDocument
 from pymongo.errors import DuplicateKeyError
 
 from apps.calendar import recurrence
+from apps.classroom import service as classroom
 from core.mongo import get_database
 
 COLORS = ("violet", "blue", "teal", "green", "amber", "orange", "rose", "slate")
@@ -364,4 +365,4 @@ def reminders(user_id: str, since: datetime, until: datetime) -> List[dict]:
             if since < at <= until and at > saved:
                 out.append({"key": f"{event['id']}:{shown['day']}:{minutes}:{at.isoformat()}", "at": at.isoformat(), "title": event["title"],
                             "location": event["location"], "all_day": event["all_day"], "starts_at": shown["starts_at"], "day": shown["day"]})
-    return sorted(out, key=lambda r: r["at"])
+    return sorted(out + classroom.reminders(user_id, since, until), key=lambda r: r["at"])

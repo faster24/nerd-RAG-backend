@@ -1,7 +1,8 @@
-"""What the calendar shows besides events: exams, due reviews and past study. Read from what's there; nothing is stored."""
+"""What the calendar shows besides events: exams, homework, due reviews and past study. Read from what's there; nothing is stored."""
 from datetime import datetime, timedelta, timezone
 
 from apps.calendar.service import window
+from apps.classroom import service as classroom
 from apps.usage import service as usage
 from core.mongo import get_database
 
@@ -40,6 +41,7 @@ def between(user_id: str, workspace_id: str, low: str, high: str) -> dict:
 
     return {
         "exams": exams,
+        "homework": classroom.due_between(user_id, first, last),
         "due": [{"day": d, "count": n} for d, n in sorted(due.items()) if low <= d <= high],
         "quizzes": taken,
         "reviewed": [{"day": d, "count": n} for d, n in sorted(reviewed.items())],

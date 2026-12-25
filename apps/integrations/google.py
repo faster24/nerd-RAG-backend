@@ -1,4 +1,4 @@
-"""Google sign-in for Gmail. Only talks to Google: storage and permissions are in service.py."""
+"""Google sign-in for Gmail and Classroom. Only talks to Google: storage and permissions are in service.py."""
 from typing import List
 from urllib.parse import urlencode
 
@@ -14,6 +14,13 @@ PROFILE_URL = "https://gmail.googleapis.com/gmail/v1/users/me/profile"
 READ = "https://www.googleapis.com/auth/gmail.readonly"
 # Google has no narrower scope for labels and drafts together: this one can also send
 MODIFY = "https://www.googleapis.com/auth/gmail.modify"
+USERINFO_URL = "https://openidconnect.googleapis.com/v1/userinfo"
+COURSES = "https://www.googleapis.com/auth/classroom.courses.readonly"
+COURSEWORK = "https://www.googleapis.com/auth/classroom.coursework.me.readonly"
+# Google can report COURSEWORK as granted under this older name
+COURSEWORK_ALIAS = "https://www.googleapis.com/auth/classroom.student-submissions.me.readonly"
+ANNOUNCEMENTS = "https://www.googleapis.com/auth/classroom.announcements.readonly"
+CLASSROOM = ["openid", "email", COURSES, COURSEWORK, ANNOUNCEMENTS]
 TIMEOUT = 20
 
 
@@ -71,11 +78,21 @@ async def revoke(refresh_token: str) -> bool:
         return False
 
 
-async def address(access_token: str) -> str:
+async def _read(url: str, field: str, access_token: str, service: str) -> str:
     try:
         async with httpx.AsyncClient(timeout=TIMEOUT) as http:
-            response = await http.get(PROFILE_URL, headers={"Authorization": f"Bearer {access_token}"})
+            response = await http.get(url, headers={"Authorization": f"Bearer {access_token}"})
         response.raise_for_status()
-        return response.json()["emailAddress"]
+        return response.json()[field]
     except (httpx.HTTPError, ValueError, KeyError):
-        raise IntegrationError("Google connected, but Gmail didn't answer. Please try again.", status.HTTP_502_BAD_GATEWAY)
+        raise IntegrationError(f"Google connected, but {service} didn't answer. Please try again.", status.HTTP_502_BAD_GATEWAY)
+
+
+async def address(access_token: str) -> str:
+    """The Gmail address, readable with the mail permission alone."""
+    return await _read(PROFILE_URL, "emailAddress", access_token, "Gmail")
+
+
+async def account_email(access_token: str) -> str:
+    """The Google account's address, for services that ask for `openid email`."""
+    return await _read(USERINFO_URL, "email", access_token, "your Google account")
