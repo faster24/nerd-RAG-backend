@@ -120,7 +120,7 @@ def _homework_out(item: dict) -> dict:
 def homework(user_id: str) -> List[dict]:
     """Soonest due first. Work without a due date comes last."""
     found = _items().find({"user_id": user_id, "kind": "homework"}).sort("due_at", -1).limit(MAX_ITEMS)
-    return sorted((_homework_out(i) for i in found), key=lambda i: (i["due_at"] is None, i["due_at"] or ""))
+    return sorted((_homework_out(i) for i in found), key=lambda i: (i["due_at"] is None, i["due_at"] or "", i["title"]))
 
 
 def announcements(user_id: str) -> List[dict]:

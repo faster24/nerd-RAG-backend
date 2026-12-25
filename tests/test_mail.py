@@ -163,7 +163,7 @@ def test_switched_off_checks_do_nothing(m):
 
 def test_disconnecting_during_a_check_leaves_nothing_behind(m):
     async def gone(*_):
-        integrations._forget("user_a")
+        integrations._forget("user_a", integrations.GMAIL)
         return json.dumps({"events": [event()]}), META
     m["call"].side_effect = gone
     check()
